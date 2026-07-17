@@ -1,0 +1,216 @@
+{
+  "1996-skybox-premium-kobe-bryant": {
+    "era": "current red label",
+    "certNumber": "75725916",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "1996",
+    "brand": "Skybox Premium",
+    "subject": "Kobe Bryant",
+    "cardNumber": "55"
+  },
+  "2024-prizm-fireworks-drake-maye": {
+    "era": "current red label",
+    "certNumber": "110584966",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2024",
+    "brand": "Prizm",
+    "subject": "Drake Maye",
+    "cardNumber": "22",
+    "variety": "Fireworks"
+  },
+  "2024-bowman-chrome-yoshinobu-yamamoto": {
+    "era": "current red label",
+    "certNumber": "149004725",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2024",
+    "brand": "Bowman Chrome",
+    "subject": "Yoshinobu Yamamoto",
+    "cardNumber": "73",
+    "variety": "M/B"
+  },
+  "2025-topps-vintage-stock-james-wood": {
+    "era": "current red label",
+    "certNumber": "124046871",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2025",
+    "brand": "Topps",
+    "subject": "James Wood",
+    "cardNumber": "181",
+    "variety": "Vintage Stock"
+  },
+  "2026-topps-now-fernando-mendoza": {
+    "era": "current red label",
+    "certNumber": "163233474",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2026",
+    "brand": "Topps Now",
+    "subject": "Fernando Mendoza",
+    "cardNumber": "FMEN"
+  },
+  "1983-fleer-wade-boggs": {
+    "era": "older red label",
+    "certNumber": "04069209",
+    "grade": "8",
+    "gradeLabel": "NM-MT",
+    "year": "1983",
+    "brand": "Fleer",
+    "subject": "Wade Boggs",
+    "cardNumber": "179"
+  },
+  "1989-fleer-sticker-michael-jordan": {
+    "era": "older red label",
+    "certNumber": "47107937",
+    "grade": "8",
+    "gradeLabel": "NM-MT",
+    "year": "1989",
+    "brand": "Fleer Sticker",
+    "subject": "Michael Jordan",
+    "cardNumber": "3"
+  },
+  "1989-fleer-bill-ripken": {
+    "era": "current red label",
+    "certNumber": "44625871",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "1989",
+    "brand": "Fleer",
+    "subject": "Bill Ripken",
+    "cardNumber": "616",
+    "variety": "Black Box Over Error"
+  },
+  "1990-fleer-larry-bird": {
+    "era": "current red label",
+    "certNumber": "59966355",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "1990",
+    "brand": "Fleer",
+    "subject": "Larry Bird",
+    "cardNumber": "8"
+  },
+  "1991-upper-deck-michael-jordan": {
+    "era": "current red label",
+    "certNumber": "59563450",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "1991",
+    "brand": "Upper Deck",
+    "subject": "Michael Jordan",
+    "cardNumber": "452"
+  },
+  "2023-prizm-blue-sparkle-amen-thompson": {
+    "era": "current red label",
+    "certNumber": "135408732",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2023",
+    "brand": "Prizm",
+    "subject": "Amen Thompson",
+    "cardNumber": "150",
+    "variety": "Blue Sparkle"
+  },
+  "2012-topps-chrome-orange-refractor-ben-roethlisberger": {
+    "era": "current red label",
+    "certNumber": "57565971",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2012",
+    "brand": "Topps Chrome",
+    "subject": "Ben Roethlisberger",
+    "cardNumber": "182",
+    "variety": "Orange Refractor"
+  },
+  "2016-bowman-prospects-chrome-vladimir-guerrero-jr": {
+    "era": "current red label",
+    "certNumber": "46958948",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2016",
+    "brand": "Bowman Prospects",
+    "subject": "Vladimir Guerrero Jr.",
+    "cardNumber": "BCP55",
+    "variety": "Chrome"
+  },
+  "2019-panini-revolution-cny-emerald-cam-reddish": {
+    "era": "current red label",
+    "certNumber": "47964340",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2019",
+    "brand": "Panini Revolution",
+    "subject": "Cam Reddish",
+    "cardNumber": "109",
+    "variety": "Chinese New Year - Emerald"
+  },
+  "2019-topps-chrome-sapphire-mike-trout": {
+    "era": "current red label",
+    "certNumber": "46286211",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2019",
+    "brand": "Topps Chrome",
+    "subject": "Mike Trout",
+    "cardNumber": "100",
+    "variety": "Sapphire Edition"
+  },
+  "2020-panini-select-neon-purple-pulsar-anthony-edwards": {
+    "era": "current red label",
+    "certNumber": "63023829",
+    "grade": "10",
+    "gradeLabel": "GEM MT",
+    "year": "2020",
+    "brand": "Panini Select",
+    "subject": "Anthony Edwards",
+    "cardNumber": "16",
+    "variety": "Neon Purple Pulsar"
+  },
+  "2022-23-topps-chrome-ucc-gold-refractor-zlatan-ibrahimovic": {
+    "era": "current red label",
+    "certNumber": "93690927",
+    "grade": "8",
+    "gradeLabel": "NM-MT",
+    "year": "2022-23",
+    "brand": "Topps Chrome UCC",
+    "subject": "Zlatan Ibrahimovic",
+    "cardNumber": "11",
+    "variety": "Gold Refractor"
+  },
+  "2022-donruss-rated-rookie-sig-choice-shaedon-sharpe": {
+    "era": "current red label",
+    "certNumber": "79743475",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2022",
+    "brand": "Donruss",
+    "subject": "Shaedon Sharpe",
+    "cardNumber": "207",
+    "variety": "Rated Rookie Sig-Choice"
+  },
+  "2022-topps-chrome-rk-auto-gold-refractor-spencer-strider": {
+    "era": "current red label",
+    "certNumber": "68088325",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2022",
+    "brand": "Topps Chrome",
+    "subject": "Spencer Strider",
+    "cardNumber": "RASS",
+    "variety": "RK.Auto - Gold Refractor"
+  },
+  "2023-topps-all-aces-shohei-ohtani": {
+    "era": "current red label",
+    "certNumber": "93474455",
+    "grade": "9",
+    "gradeLabel": "MINT",
+    "year": "2023",
+    "brand": "Topps",
+    "subject": "Shohei Ohtani",
+    "cardNumber": "AA11",
+    "variety": "All Aces"
+  }
+}

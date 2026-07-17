@@ -1,0 +1,5 @@
+{
+  "name": "psa-vision-ocr",
+  "platforms": ["apple"],
+  "apple": { "modules": ["PsaVisionOcrModule"] }
+}

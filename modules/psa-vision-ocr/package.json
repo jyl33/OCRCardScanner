@@ -1,0 +1,14 @@
+{
+  "name": "psa-vision-ocr",
+  "version": "0.1.0",
+  "description": "Local module: on-device text recognition via Apple Vision, returning confidence and bounding box per detected line.",
+  "main": "index.ts",
+  "license": "MIT",
+  "author": "Justin Lee",
+  "homepage": "https://github.com/jus10lee/psa-slab-scanner",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}
