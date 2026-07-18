@@ -177,6 +177,19 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     cardNumber = trailingCardNumber[2].toUpperCase();
   }
 
+  // Two-column labels can merge the grade label onto the year/brand row
+  // instead of the subject row, when its bounding box lands vertically
+  // closer to that row during groupIntoRows (e.g. "2024 TOPPS NOW GEM MT")
+  // — the mirror image of SUBJECT_TRAILING_GRADE_LABEL below, just landing
+  // one row earlier. The grade number that belongs with it typically still
+  // lands on the subject row instead (see gradeLabelFromBrand's use below).
+  let gradeLabelFromBrand: string | undefined;
+  const brandTrailingGrade = brand.match(SUBJECT_TRAILING_GRADE_LABEL);
+  if (brandTrailingGrade) {
+    brand = brandTrailingGrade[1].trim();
+    gradeLabelFromBrand = cleanGradeLabel(brandTrailingGrade[2]);
+  }
+
   // Subject sits on the line right after wherever year/brand actually landed —
   // not always line 1. A stray leading line (e.g. a "PSA" logo detected as its
   // own text block before the year) shifts everything down by one, and this
@@ -200,6 +213,19 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     if (subjectTrailingGrade) {
       subjectText = subjectTrailingGrade[1].trim();
       gradeLabelFromSubject = cleanGradeLabel(subjectTrailingGrade[2]);
+    } else if (gradeLabelFromBrand) {
+      // Grade label already recovered from the year/brand row above — if the
+      // subject row ends in a bare grade number with no label of its own
+      // (the label and number landed on two different merged rows instead
+      // of together), that trailing number is still the grade, not part of
+      // the subject, e.g. "SHOHEI OHTANI 10" after "... GEM MT" landed a
+      // row earlier.
+      const subjectTrailingNumber = rawSubjectLine.match(TRAILING_GRADE_NUMBER);
+      if (subjectTrailingNumber) {
+        subjectText = subjectTrailingNumber[1].trim();
+        gradeFromSubject = subjectTrailingNumber[2];
+        qualifierFromSubject = subjectTrailingNumber[3]?.toUpperCase();
+      }
     }
   }
   const subject = subjectText ? titleCase(subjectText) : "";
@@ -232,6 +258,15 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     // "WADE BOGGS NM-MT 8"), it's already captured; otherwise it's recovered
     // below from wherever it trails in the variety window.
     gradeLabel = gradeLabelFromSubject;
+    if (gradeFromSubject && gradeLabel !== AUTHENTIC_GRADE_LABEL) {
+      grade = gradeFromSubject;
+      if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
+    }
+  } else if (gradeLabelFromBrand) {
+    // Grade label trailed the year/brand line instead — the number that
+    // goes with it is recovered from a bare trailing number on the subject
+    // line above (see the TRAILING_GRADE_NUMBER check there), if present.
+    gradeLabel = gradeLabelFromBrand;
     if (gradeFromSubject && gradeLabel !== AUTHENTIC_GRADE_LABEL) {
       grade = gradeFromSubject;
       if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
@@ -299,7 +334,7 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     qualifiers,
   };
 
-  const confidence = scoreConfidence(fields);
+  const confidence = scoreFieldCompleteness(fields);
 
   return { fields, confidence };
 }
@@ -373,11 +408,17 @@ function titleCase(s: string): string {
     .join(" ");
 }
 
-function scoreConfidence(fields: NormalizedFields): number {
+// Named for what it actually measures — presence of expected fields, not
+// correctness of what's in them (a populated-but-wrong field scores the
+// same as a correct one). Exported so the Review screen can recompute this
+// live from in-progress edits instead of only ever showing the frozen
+// value captured at initial OCR time — same formula either way, single
+// source of truth.
+export function scoreFieldCompleteness(fields: NormalizedFields): number {
   let score = 1;
   if (!fields.certNumber) score -= 0.5;
   // Weighted above other secondary fields: grade drives the card's value, so
-  // a blank read here should visibly demote confidence, not blend into "fine".
+  // a blank read here should visibly demote the score, not blend into "fine".
   if (!fields.grade) score -= 0.25;
   if (!fields.gradeLabel) score -= 0.05;
   if (!fields.year) score -= 0.15;

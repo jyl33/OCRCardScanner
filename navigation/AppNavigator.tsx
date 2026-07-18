@@ -16,6 +16,7 @@ import { CaptureQueueList } from "../screens/CaptureQueueList";
 import { ReviewForm } from "../screens/ReviewForm";
 import { ScanHistory } from "../screens/ScanHistory";
 import { SettingsScreen } from "../screens/SettingsScreen";
+import { sortForAttention } from "../screens/sortForAttention";
 
 type TabParamList = {
   Scan: undefined;
@@ -53,7 +54,14 @@ export function AppNavigator() {
 
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [retakingItemId, setRetakingItemId] = useState<string | null>(null);
-  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
+  // Tracked by id, not by a raw array index — reviewableItems is
+  // attention-sorted (see below), so a card's position in it can change as
+  // a direct result of editing the very card being reviewed (e.g. Fix with
+  // AI raising its completeness moves it further down the list). A fixed
+  // index would silently point at whatever new card slid into that spot
+  // after the resort instead of following the card the dealer was actually
+  // looking at — id is the only thing that stays meaningful across a resort.
+  const [reviewItemId, setReviewItemId] = useState<string | null>(null);
   const [editingHistoryRecord, setEditingHistoryRecord] = useState<CardRecord | null>(null);
 
   const refreshQueue = useCallback(() => {
@@ -67,18 +75,22 @@ export function AppNavigator() {
 
   // The set of items a "Review" pushed screen can page through with
   // Prev/Next — anything with a record to look at, same set CaptureQueueList
-  // already treats as tappable via onReview. Order matches getAll() (oldest
-  // capture first), so an index into this array stays meaningful across a
-  // confirm-triggered refresh as long as the confirmed item doesn't leave
-  // the set (it doesn't — it moves ready -> confirmed, still included, until
-  // a later export removes it entirely).
+  // already treats as tappable via onReview. Sorted with the exact same
+  // sortForAttention CaptureQueueList uses to render the list, so paging
+  // follows the same order shown on screen.
   const reviewableItems = useMemo(
-    () => queueItems.filter((item) => (item.status === "ready" || item.status === "confirmed") && item.record),
+    () =>
+      sortForAttention(
+        queueItems.filter((item) => (item.status === "ready" || item.status === "confirmed") && item.record)
+      ),
     [queueItems]
   );
-  const reviewItem = reviewIndex !== null ? reviewableItems[reviewIndex] : undefined;
-  const hasPreviousReview = reviewIndex !== null && reviewIndex > 0;
-  const hasNextReview = reviewIndex !== null && reviewIndex < reviewableItems.length - 1;
+  // Recomputed fresh every render from the current (possibly just-resorted)
+  // array — never trust a stale index across a refresh.
+  const reviewIndex = reviewItemId !== null ? reviewableItems.findIndex((item) => item.id === reviewItemId) : -1;
+  const reviewItem = reviewIndex >= 0 ? reviewableItems[reviewIndex] : undefined;
+  const hasPreviousReview = reviewIndex > 0;
+  const hasNextReview = reviewIndex >= 0 && reviewIndex < reviewableItems.length - 1;
 
   function openSettings() {
     navigationRef.navigate("Settings");
@@ -133,7 +145,7 @@ export function AppNavigator() {
   }
 
   function handleRetake(item: QueueItem) {
-    setReviewIndex(null);
+    setReviewItemId(null);
     setRetakingItemId(item.id);
     navigationRef.navigate("Tabs", { screen: "Scan" });
   }
@@ -161,20 +173,24 @@ export function AppNavigator() {
   }
 
   function handleReview(item: QueueItem) {
-    const index = reviewableItems.findIndex((i) => i.id === item.id);
-    setReviewIndex(index >= 0 ? index : null);
+    setReviewItemId(item.id);
     navigationRef.navigate("Review");
   }
 
   function closeReview() {
-    setReviewIndex(null);
+    setReviewItemId(null);
     navigationRef.goBack();
   }
 
   async function handleConfirmedFromReview(record: CardRecord, item: QueueItem) {
+    // Captured before confirming — confirming triggers a refresh that
+    // re-sorts reviewableItems (a newly-confirmed item can move), so "the
+    // next item" has to be decided from the order as it stood at the
+    // moment of confirming, not re-derived afterward.
+    const nextItem = hasNextReview ? reviewableItems[reviewIndex + 1] : undefined;
     await confirmItem(record, item);
-    if (hasNextReview && reviewIndex !== null) {
-      setReviewIndex(reviewIndex + 1);
+    if (nextItem) {
+      setReviewItemId(nextItem.id);
     } else {
       closeReview();
     }
@@ -328,6 +344,11 @@ export function AppNavigator() {
           name="Review"
           options={{
             title: reviewItem?.record ? `${reviewItem.record.year} ${reviewItem.record.subject}`.trim() || "Review" : "Review",
+            // Native-stack's back button falls back to the previous screen's
+            // route name ("Tabs") when that screen has no title of its own
+            // (it's headerShown: false) — overridden here rather than giving
+            // the Tabs screen a title, since it's never shown for Tabs itself.
+            headerBackTitle: "Back",
           }}
         >
           {() =>
@@ -343,8 +364,8 @@ export function AppNavigator() {
                 onCancel={closeReview}
                 hasPrevious={hasPreviousReview}
                 hasNext={hasNextReview}
-                onPrevious={() => reviewIndex !== null && setReviewIndex(reviewIndex - 1)}
-                onNext={() => reviewIndex !== null && setReviewIndex(reviewIndex + 1)}
+                onPrevious={() => hasPreviousReview && setReviewItemId(reviewableItems[reviewIndex - 1].id)}
+                onNext={() => hasNextReview && setReviewItemId(reviewableItems[reviewIndex + 1].id)}
               />
             ) : null
           }
@@ -354,6 +375,7 @@ export function AppNavigator() {
           name="EditHistoryCard"
           options={{
             title: editingHistoryRecord ? `${editingHistoryRecord.year} ${editingHistoryRecord.subject}`.trim() || "Edit Card" : "Edit Card",
+            headerBackTitle: "Back",
           }}
         >
           {() =>
@@ -368,7 +390,7 @@ export function AppNavigator() {
           }
         </RootStack.Screen>
 
-        <RootStack.Screen name="Settings" options={{ title: "Settings" }}>
+        <RootStack.Screen name="Settings" options={{ title: "Settings", headerBackTitle: "Back" }}>
           {() => <SettingsScreen />}
         </RootStack.Screen>
       </RootStack.Navigator>

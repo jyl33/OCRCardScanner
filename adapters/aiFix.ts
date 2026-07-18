@@ -43,7 +43,17 @@ export async function fixCardWithAi(imageUri: string): Promise<Partial<Normalize
     throw new Error(body.error ?? `AI fix failed (${response.status}).`);
   }
 
-  return body.fields;
+  return sanitizeAiFields(body.fields);
+}
+
+// cardNumber is stored without a leading "#" everywhere else in the app
+// (see engine/normalize.ts's CARD_NUMBER_LINE, which captures past the #)
+// — the export title adds it back at display time (adapters/sheets.ts). The
+// model sometimes includes it directly in the value itself, which without
+// this produces a doubled "##" once the export's own "#" gets prepended.
+function sanitizeAiFields(fields: Partial<NormalizedFields>): Partial<NormalizedFields> {
+  if (!fields.cardNumber) return fields;
+  return { ...fields, cardNumber: fields.cardNumber.replace(/^#\s*/, "") };
 }
 
 /**

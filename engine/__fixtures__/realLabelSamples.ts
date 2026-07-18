@@ -585,4 +585,29 @@ export const realLabelFixtures: NormalizeFixture[] = [
       variety: "Chinese New Year - Emerald",
     },
   },
+  {
+    // Real beta-tester capture (surfaced via the Supabase debug log, not the
+    // Phase 0 spike) — the opposite split from the fixture above. There,
+    // "GEM MT" merged onto the subject row. Here it merges onto the
+    // year/brand row instead ("2024 TOPPS NOW GEM MT"), leaving only the
+    // bare grade number "10" to trail the subject row ("SHOHEI OHTANI 10")
+    // with no label of its own. Before the fix, this left grade and
+    // gradeLabel both blank and dumped "GEM MT"/"10" into brand/subject.
+    id: "2024-topps-now-shohei-ohtani-grade-label-on-brand-row",
+    observations: [
+      { text: "2024 TOPPS NOW", confidence: 0.97, boundingBox: { x: 0.05, y: 0.05, width: 0.4, height: 0.04 } },
+      { text: "GEM MT", confidence: 0.9, boundingBox: { x: 0.7, y: 0.065, width: 0.2, height: 0.03 } },
+      { text: "SHOHEI OHTANI", confidence: 0.97, boundingBox: { x: 0.05, y: 0.12, width: 0.35, height: 0.04 } },
+      { text: "10", confidence: 0.9, boundingBox: { x: 0.85, y: 0.135, width: 0.08, height: 0.03 } },
+      { text: "93869155", confidence: 0.99, boundingBox: { x: 0.1, y: 0.26, width: 0.35, height: 0.032 } },
+    ],
+    expected: {
+      certNumber: "93869155",
+      grade: "10",
+      gradeLabel: "GEM MT",
+      year: "2024",
+      brand: "Topps Now",
+      subject: "Shohei Ohtani",
+    },
+  },
 ];

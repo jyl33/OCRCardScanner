@@ -38,40 +38,40 @@ describe("normalizePsaLabel — real label regression suite", () => {
     }
   });
 
-  it("reads certNumber on at least 22/23", () => {
+  it("reads certNumber on at least 23/24", () => {
     const { correct, total } = accuracy("certNumber");
-    expect(total).toBe(23);
-    expect(correct).toBeGreaterThanOrEqual(22);
+    expect(total).toBe(24);
+    expect(correct).toBeGreaterThanOrEqual(23);
   });
 
-  it("reads year on at least 22/23", () => {
+  it("reads year on at least 23/24", () => {
     const { correct, total } = accuracy("year");
-    expect(correct).toBeGreaterThanOrEqual(22);
-    expect(total).toBe(23);
+    expect(correct).toBeGreaterThanOrEqual(23);
+    expect(total).toBe(24);
   });
 
-  it("reads grade on at least 21/23", () => {
+  it("reads grade on at least 22/24", () => {
     const { correct, total } = accuracy("grade");
-    expect(correct).toBeGreaterThanOrEqual(21);
-    expect(total).toBe(23);
-  });
-
-  it("reads gradeLabel on at least 21/23", () => {
-    const { correct, total } = accuracy("gradeLabel", looseEquals);
-    expect(correct).toBeGreaterThanOrEqual(21);
-    expect(total).toBe(23);
-  });
-
-  it("reads brand on at least 21/23 (loose casing/spacing match)", () => {
-    const { correct, total } = accuracy("brand", looseEquals);
-    expect(correct).toBeGreaterThanOrEqual(21);
-    expect(total).toBe(23);
-  });
-
-  it("reads subject on at least 22/23 (loose casing/spacing match)", () => {
-    const { correct, total } = accuracy("subject", looseEquals);
     expect(correct).toBeGreaterThanOrEqual(22);
-    expect(total).toBe(23);
+    expect(total).toBe(24);
+  });
+
+  it("reads gradeLabel on at least 22/24", () => {
+    const { correct, total } = accuracy("gradeLabel", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(22);
+    expect(total).toBe(24);
+  });
+
+  it("reads brand on at least 22/24 (loose casing/spacing match)", () => {
+    const { correct, total } = accuracy("brand", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(22);
+    expect(total).toBe(24);
+  });
+
+  it("reads subject on at least 23/24 (loose casing/spacing match)", () => {
+    const { correct, total } = accuracy("subject", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(23);
+    expect(total).toBe(24);
   });
 
   it("reads cardNumber on at least 21/23", () => {

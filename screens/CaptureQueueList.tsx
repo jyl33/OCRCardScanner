@@ -1,4 +1,4 @@
-import { useHeaderHeight } from "@react-navigation/elements";
+import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useNavigation } from "@react-navigation/native";
 import { useLayoutEffect, useMemo, useState } from "react";
 import {
@@ -6,18 +6,18 @@ import {
   Alert,
   FlatList,
   Image,
-  KeyboardAvoidingView,
   LayoutAnimation,
-  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { QueueItem } from "../storage/captureQueue";
 import { getMissingFields } from "./missingFields";
 import { QueueFooter } from "./QueueFooter";
+import { sortForAttention } from "./sortForAttention";
 
 // Row height is one constant applied to every row, never computed per-row
 // from actual content — that's what keeps scroll rhythm uniform regardless
@@ -44,32 +44,6 @@ const EDIT_MODE_TRANSITION = {
   duration: 180,
   update: { type: LayoutAnimation.Types.easeInEaseOut },
 };
-
-function isSortable(item: QueueItem): boolean {
-  return (item.status === "ready" || item.status === "confirmed") && !!item.record;
-}
-
-// Lower sorts first. Missing-field cards always sort ahead of complete
-// ones regardless of nominal confidence — a card can score high
-// confidence while still missing a field the score doesn't weight (e.g.
-// cardNumber/variety, see engine/normalize.ts's scoreConfidence) — but
-// within each of those two bands, ordered by ascending confidence.
-function attentionSortKey(item: QueueItem): number {
-  const confidence = item.record!.meta.confidence;
-  const hasMissingFields = getMissingFields(item.record!).length > 0;
-  return hasMissingFields ? confidence - 1 : confidence;
-}
-
-// Worst-confidence-first, missing fields first of all, so a dealer working
-// through a big batch sees what needs attention without scrolling past
-// everything that already read cleanly. Cards still being read or that
-// failed to read at all aren't comparable on confidence, so they keep
-// their normal capture order underneath.
-function sortForAttention(items: QueueItem[]): QueueItem[] {
-  const sortable = items.filter(isSortable).sort((a, b) => attentionSortKey(a) - attentionSortKey(b));
-  const rest = items.filter((item) => !isSortable(item));
-  return [...sortable, ...rest];
-}
 
 function selectingSubtitle(item: QueueItem): string {
   if (item.status === "processing") return "Reading label…";
@@ -156,7 +130,7 @@ export function CaptureQueueList({
   onFixAllWithAi,
 }: CaptureQueueListProps) {
   const navigation = useNavigation();
-  const headerHeight = useHeaderHeight();
+  const tabBarHeight = useBottomTabBarHeight();
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isFixingAll, setIsFixingAll] = useState(false);
@@ -197,6 +171,10 @@ export function CaptureQueueList({
   // different views, not a style tween, so this is what makes React
   // Native cross-fade/slide the change instead of an instant hard cut.
   useLayoutEffect(() => {
+    // Nothing to select with an empty queue — Cancel (while already
+    // selecting) always stays enabled regardless, so toggling out of edit
+    // mode never gets stuck just because the last item was discarded mid-edit.
+    const canEnterEdit = isSelecting || items.length > 0;
     navigation.setOptions({
       headerLeft: () => (
         // activeOpacity=1 — TouchableOpacity's own built-in press-dim
@@ -210,12 +188,15 @@ export function CaptureQueueList({
           onPress={() => (isSelecting ? stopSelecting() : startSelecting())}
           hitSlop={8}
           activeOpacity={1}
+          disabled={!canEnterEdit}
         >
-          <Text style={styles.headerButtonText}>{isSelecting ? "Cancel" : "Edit"}</Text>
+          <Text style={[styles.headerButtonText, !canEnterEdit && styles.headerButtonTextDisabled]}>
+            {isSelecting ? "Cancel" : "Edit"}
+          </Text>
         </TouchableOpacity>
       ),
     });
-  }, [navigation, isSelecting]);
+  }, [navigation, isSelecting, items.length]);
 
   function toggleSelected(id: string) {
     setSelectedIds((prev) => {
@@ -254,11 +235,7 @@ export function CaptureQueueList({
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={headerHeight}
-    >
+    <View style={styles.container}>
       {items.length === 0 ? (
         <Text style={styles.empty}>Queue is empty.</Text>
       ) : (
@@ -487,11 +464,28 @@ export function CaptureQueueList({
       {/* Persistent — never conditionally mounted on confirmedItems.length,
           unlike the old in-header export section this replaced (see
           QueueFooter.tsx). Hidden only in multi-select mode (where deleteBar
-          takes this space instead) or on a genuinely empty queue. */}
+          takes this space instead) or on a genuinely empty queue.
+          KeyboardStickyView (react-native-keyboard-controller), not
+          KeyboardAvoidingView or a manual Keyboard-listener + padding hack —
+          both prior approaches drove the footer's position from a JS-thread
+          tween that only approximated the keyboard's native animation, which
+          either lagged behind it or left a gap once the keyboard settled.
+          KeyboardStickyView is driven by the same native-thread keyboard
+          animation frame-by-frame (via reanimated), so it moves in lockstep
+          with the keyboard instead of chasing it.
+          offset.opened compensates for this screen sitting above the bottom
+          tab bar: KeyboardStickyView's translateY assumes the view's resting
+          bottom edge is flush with the true screen bottom, but this
+          container's bottom edge already sits `tabBarHeight` above that (the
+          tab bar occupies that space at rest). Without the offset, it
+          overshoots by exactly `tabBarHeight` when the keyboard opens,
+          leaving a transparent gap between the footer and the keyboard. */}
       {!isSelecting && items.length > 0 && (
-        <QueueFooter confirmedItems={confirmedItems} totalCount={items.length} onExported={onExportComplete} />
+        <KeyboardStickyView offset={{ opened: tabBarHeight }}>
+          <QueueFooter confirmedItems={confirmedItems} totalCount={items.length} onExported={onExportComplete} />
+        </KeyboardStickyView>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -508,6 +502,7 @@ const styles = StyleSheet.create({
   // no longer provide it.
   headerContent: { paddingHorizontal: 16 },
   headerButtonText: { color: "#3366cc", fontSize: 16, paddingLeft: 12 },
+  headerButtonTextDisabled: { color: "#b3b3b3" },
   empty: { textAlign: "center", color: "#888", marginTop: 40, marginLeft: 16, marginRight: 16 },
   // No horizontal padding here anymore — row's own paddingHorizontal (below)
   // covers both the scroll-indicator clearance this used to provide via

@@ -15,13 +15,16 @@ import {
 } from "react-native";
 
 import { aiFieldKeys, fixCardWithAi } from "../adapters/aiFix";
-import { CardRecord } from "../engine";
+import { CardRecord, scoreFieldCompleteness } from "../engine";
 import { getMissingFields } from "./missingFields";
 import { sharedStyles as styles } from "./sharedStyles";
 
-function confidenceColor(confidence: number): string {
-  if (confidence >= 0.8) return "#1a7f37";
-  if (confidence >= 0.5) return "#9a6700";
+// Named to match the label it drives ("Fields detected: X%") — this is a
+// completeness metric, not a trust/accuracy signal, so the color scale and
+// the function name both avoid "confidence" language.
+function completenessColor(completeness: number): string {
+  if (completeness >= 0.8) return "#1a7f37";
+  if (completeness >= 0.5) return "#9a6700";
   return "#c00";
 }
 
@@ -86,6 +89,11 @@ export function ReviewForm({
   // value — seeded from the persisted set, cleared per-field the moment the
   // dealer edits it themselves so the badge never lies about provenance.
   const [aiFilledKeys, setAiFilledKeys] = useState<Set<string>>(new Set(aiFixedFields ?? []));
+  // Distinct from aiFilledKeys — a one-way flag for the top-of-form badge.
+  // Manually editing every AI-set field clears aiFilledKeys down to empty,
+  // but "Reviewed by AI" should still describe what happened to this card
+  // overall, so this never resets back to false once true.
+  const [everReviewedByAi, setEverReviewedByAi] = useState((aiFixedFields?.length ?? 0) > 0);
 
   function setField(key: keyof typeof fields, value: string) {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -116,25 +124,33 @@ export function ReviewForm({
     setIsFixingWithAi(true);
     try {
       const aiFields = await fixCardWithAi(imageUri);
-      // Only fill in what the AI actually returned — a field it left blank
-      // (genuinely unreadable) shouldn't overwrite something the dealer
-      // already typed correctly.
+      // Full replace, not a merge — the AI's response is treated as a
+      // complete fresh read, so a field it doesn't return gets cleared to
+      // blank rather than leaving whatever was there before. This matters
+      // for fields like Parallel that don't exist on every card: if the
+      // original OCR pass hallucinated noise into it from a bad photo, the
+      // AI correctly seeing nothing there needs to actually clear that
+      // noise, not leave it standing because "the AI didn't say anything
+      // about it." Tradeoff: if a dealer manually typed a field, then taps
+      // Fix with AI again and the AI happens to miss that same field on the
+      // second pass, their manual entry gets cleared too — an accepted
+      // edge case in exchange for stale OCR garbage never persisting.
       const merged = {
-        ...fields,
-        ...(aiFields.certNumber && { certNumber: aiFields.certNumber }),
-        ...(aiFields.grade && { grade: aiFields.grade }),
-        ...(aiFields.gradeLabel && { gradeLabel: aiFields.gradeLabel }),
-        ...(aiFields.year && { year: aiFields.year }),
-        ...(aiFields.brand && { brand: aiFields.brand }),
-        ...(aiFields.subject && { subject: aiFields.subject }),
-        ...(aiFields.cardNumber && { cardNumber: aiFields.cardNumber }),
-        ...(aiFields.variety && { variety: aiFields.variety }),
+        certNumber: aiFields.certNumber ?? "",
+        grade: aiFields.grade ?? "",
+        gradeLabel: aiFields.gradeLabel ?? "",
+        year: aiFields.year ?? "",
+        brand: aiFields.brand ?? "",
+        subject: aiFields.subject ?? "",
+        cardNumber: aiFields.cardNumber ?? "",
+        variety: aiFields.variety ?? "",
       };
       setFields(merged);
       // Replaces, not merges with, any previously-tracked AI keys — reflects
       // this latest read rather than accumulating across repeated taps.
       const filledKeys = new Set(aiFieldKeys(aiFields));
       setAiFilledKeys(filledKeys);
+      setEverReviewedByAi(true);
       // Persisted immediately (not just local state) so it survives leaving
       // this screen without hitting Confirm — the human-confirm gate itself
       // is untouched, this only saves the draft.
@@ -147,18 +163,22 @@ export function ReviewForm({
   }
 
   // Live, not just the original OCR read — clears the moment the dealer
-  // types a value in, rather than staying red until Confirm.
-  const missingFields = new Set(
-    getMissingFields({
-      ...record,
-      certNumber: fields.certNumber.trim(),
-      grade: fields.grade.trim(),
-      gradeLabel: fields.gradeLabel.trim() || undefined,
-      year: fields.year.trim(),
-      brand: fields.brand.trim(),
-      subject: fields.subject.trim(),
-    })
-  );
+  // types a value in, rather than staying red (or under-counted in the
+  // "Fields detected" percentage below) until Confirm.
+  const liveRecord = {
+    ...record,
+    certNumber: fields.certNumber.trim(),
+    grade: fields.grade.trim(),
+    gradeLabel: fields.gradeLabel.trim() || undefined,
+    year: fields.year.trim(),
+    brand: fields.brand.trim(),
+    subject: fields.subject.trim(),
+  };
+  const missingFields = new Set(getMissingFields(liveRecord));
+  // Same weighted formula the initial OCR read used (see
+  // engine/normalize.ts's scoreFieldCompleteness) — recomputed live here
+  // instead of only ever showing the value frozen at that first read.
+  const fieldsDetectedPercent = Math.round(scoreFieldCompleteness(liveRecord) * 100);
 
   function handleConfirm() {
     onConfirm(buildRecord(fields));
@@ -186,11 +206,18 @@ export function ReviewForm({
           </View>
         )}
 
-        {record.meta.readMethod === "cache" ? (
+        {/* Same fixed-height slot swaps content by state, never adds/removes
+            an element — matches the reflow-avoidance pattern used in the
+            Queue screens. Reviewed-by-AI takes priority over the cache-hit
+            message: it's the more recent, more relevant truth about this
+            card even if the underlying record came from the permanent cache. */}
+        {everReviewedByAi ? (
+          <Text style={styles.reviewedByAiBadge}>✨ Reviewed by AI</Text>
+        ) : record.meta.readMethod === "cache" ? (
           <Text style={styles.cacheHit}>Already scanned — showing saved data</Text>
         ) : (
-          <Text style={[styles.confidence, { color: confidenceColor(record.meta.confidence) }]}>
-            Confidence: {(record.meta.confidence * 100).toFixed(0)}%
+          <Text style={[styles.completeness, { color: completenessColor(fieldsDetectedPercent / 100) }]}>
+            Fields detected: {fieldsDetectedPercent}%
           </Text>
         )}
 
@@ -242,39 +269,60 @@ export function ReviewForm({
           onChangeText={(v) => setField("cardNumber", v)}
           aiFilled={aiFilledKeys.has("cardNumber")}
         />
+        {/* Display label only — underlying field/state name stays "variety"
+            (CardRecord.variety is the output contract, flagged in CLAUDE.md
+            as needing explicit confirmation before any shape change, which
+            wasn't asked for here). */}
         <Field
-          label="Variety"
+          label="Parallel"
           value={fields.variety}
           onChangeText={(v) => setField("variety", v)}
           aiFilled={aiFilledKeys.has("variety")}
         />
-
-        {imageUri && (
-          <TouchableOpacity
-            style={[styles.button, styles.buttonSecondary]}
-            onPress={handleFixWithAi}
-            disabled={isFixingWithAi}
-          >
-            {isFixingWithAi ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Fix with AI</Text>}
-          </TouchableOpacity>
-        )}
 
         <TouchableOpacity onPress={() => setShowRawText((v) => !v)}>
           <Text style={styles.rawTextToggle}>{showRawText ? "Hide" : "Show"} raw OCR text</Text>
         </TouchableOpacity>
         {showRawText && <Text style={styles.mono}>{record.meta.rawText ?? "(none)"}</Text>}
 
+        {/* Three tiers, in priority order: Confirm (primary, filled) is the
+            only full-width filled button now. Fix with AI (secondary) stays
+            purple in both states — solid+inviting while there's genuinely
+            something for it to do (fields still missing), quiet/outlined
+            once the form reads 100% complete, since there's nothing
+            outstanding left for it to fix. Retake/Cancel (tertiary) are
+            small text links, not buttons, since they're rare exit actions
+            that shouldn't compete visually with Confirm. */}
         <TouchableOpacity style={styles.button} onPress={handleConfirm}>
           <Text style={styles.buttonText}>{confirmLabel}</Text>
         </TouchableOpacity>
-        {onRetake && (
-          <TouchableOpacity style={[styles.button, styles.buttonSecondary]} onPress={onRetake}>
-            <Text style={styles.buttonText}>Retake Photo</Text>
+
+        {imageUri && (
+          <TouchableOpacity
+            style={[styles.button, fieldsDetectedPercent === 100 ? styles.fixWithAiOutline : styles.fixWithAiSolid]}
+            onPress={handleFixWithAi}
+            disabled={isFixingWithAi}
+          >
+            {isFixingWithAi ? (
+              <ActivityIndicator color={fieldsDetectedPercent === 100 ? "#5b3bbf" : "#fff"} />
+            ) : (
+              <Text style={fieldsDetectedPercent === 100 ? styles.fixWithAiOutlineText : styles.buttonText}>
+                ✨ Fix with AI
+              </Text>
+            )}
           </TouchableOpacity>
         )}
-        <TouchableOpacity onPress={onCancel}>
-          <Text style={styles.cancelText}>Cancel</Text>
-        </TouchableOpacity>
+
+        <View style={pagerStyles.tertiaryRow}>
+          {onRetake && (
+            <TouchableOpacity onPress={onRetake}>
+              <Text style={styles.cancelText}>Retake Photo</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity onPress={onCancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -292,9 +340,12 @@ interface FieldProps {
 function Field({ label, value, onChangeText, flagged, aiFilled }: FieldProps) {
   return (
     <View style={styles.field}>
+      {/* No "· AI" text suffix — the top-of-form badge already says the
+          card was AI-reviewed once. But the label itself still tints
+          purple (in addition to the input border) as a stronger per-field
+          visual cue than the border alone. */}
       <Text style={[styles.fieldLabel, flagged && styles.fieldLabelFlagged, aiFilled && styles.fieldLabelAiFilled]}>
         {label}
-        {aiFilled ? " · ✨AI" : ""}
       </Text>
       <TextInput
         style={[styles.input, fieldStyles.uppercaseInput, flagged && styles.inputFlagged, aiFilled && styles.inputAiFilled]}
@@ -311,6 +362,10 @@ const pagerStyles = StyleSheet.create({
   pager: { flexDirection: "row", justifyContent: "space-between", marginBottom: 16 },
   pagerText: { color: "#3366cc", fontSize: 15, fontWeight: "600" },
   pagerTextDisabled: { color: "#ccc" },
+  // Retake Photo / Cancel — small text links side by side, not full-width
+  // buttons, since they're rare exit actions that shouldn't visually
+  // compete with Confirm or Fix with AI.
+  tertiaryRow: { flexDirection: "row", justifyContent: "center", gap: 48 },
 });
 
 // Display-only — doesn't touch the underlying field value, just how it

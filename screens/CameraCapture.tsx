@@ -11,6 +11,48 @@ import { computeCropRect, Rect } from "./cropGeometry";
 const GUIDE_ASPECT_RATIO = 0.65;
 const SHUTTER_SIZE = 76;
 const LIBRARY_ICON_WIDTH = 28;
+const BRACKET_LENGTH = 28;
+const BRACKET_THICKNESS = 3;
+
+type Corner = "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
+
+// Two short bars (not a rounded-rect border) forming an L at one corner of
+// the guide — reads as "align these corners" rather than "stay inside this
+// box", and doesn't compete visually with the slab's own straight edges the
+// way a full outline did.
+function CornerBracket({ corner, rect }: { corner: Corner; rect: Rect }) {
+  const isTop = corner === "topLeft" || corner === "topRight";
+  const isLeft = corner === "topLeft" || corner === "bottomLeft";
+
+  // Absolute top/left throughout (never bottom/right) — computed directly
+  // from the guide rect's own coordinates, matching how the mask/guideBorder
+  // views elsewhere in this file are positioned. Each bar's outer edge sits
+  // flush with the corner point; the bar extends BRACKET_LENGTH inward
+  // along one axis.
+  const horizontalBar = {
+    position: "absolute" as const,
+    top: isTop ? rect.y : rect.y + rect.height - BRACKET_THICKNESS,
+    left: isLeft ? rect.x : rect.x + rect.width - BRACKET_LENGTH,
+    width: BRACKET_LENGTH,
+    height: BRACKET_THICKNESS,
+    backgroundColor: "#fff",
+  };
+  const verticalBar = {
+    position: "absolute" as const,
+    top: isTop ? rect.y : rect.y + rect.height - BRACKET_LENGTH,
+    left: isLeft ? rect.x : rect.x + rect.width - BRACKET_THICKNESS,
+    width: BRACKET_THICKNESS,
+    height: BRACKET_LENGTH,
+    backgroundColor: "#fff",
+  };
+
+  return (
+    <>
+      <View pointerEvents="none" style={horizontalBar} />
+      <View pointerEvents="none" style={verticalBar} />
+    </>
+  );
+}
 
 interface CameraCaptureProps {
   retakingItemId: string | null;
@@ -119,13 +161,11 @@ export function CameraCapture({ retakingItemId, onCaptured, onPickFromLibrary, o
               { top: guideRect.y, left: guideRect.x + guideRect.width, right: 0, height: guideRect.height },
             ]}
           />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.guideBorder,
-              { top: guideRect.y, left: guideRect.x, width: guideRect.width, height: guideRect.height },
-            ]}
-          />
+          <CornerBracket corner="topLeft" rect={guideRect} />
+          <CornerBracket corner="topRight" rect={guideRect} />
+          <CornerBracket corner="bottomLeft" rect={guideRect} />
+          <CornerBracket corner="bottomRight" rect={guideRect} />
+
           <Text pointerEvents="none" style={[styles.guideLabel, { top: guideRect.y - 28 }]}>
             Align slab within frame
           </Text>
@@ -164,11 +204,6 @@ const styles = StyleSheet.create({
   buttonText: { color: "#fff", fontWeight: "600" },
   linkText: { color: "#8ab4f8", marginTop: 16, textAlign: "center" },
   mask: { position: "absolute", backgroundColor: "rgba(0,0,0,0.55)" },
-  // Square corners deliberately — the mask around this is built from four
-  // separate rectangular strips (not a single shape with a cutout), so a
-  // rounded border here would show the mask's sharp corners poking past the
-  // curve. Matches a PSA slab's corners reasonably well anyway.
-  guideBorder: { position: "absolute", borderWidth: 2, borderColor: "#fff" },
   guideLabel: { position: "absolute", left: 0, right: 0, color: "#fff", textAlign: "center", fontSize: 13, fontWeight: "600" },
   retakeBanner: {
     position: "absolute",

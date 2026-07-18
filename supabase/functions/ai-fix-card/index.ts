@@ -82,8 +82,10 @@ const PROMPT =
   "year. brand is the set/brand (e.g. \"Topps Chrome\"). subject is the " +
   "player/card subject name. cardNumber and variety (parallel/insert name, " +
   "print-run suffix, or printed error notation) are often absent — omit them " +
-  "rather than guessing. qualifiers are grading qualifier codes appended to " +
-  "the grade (e.g. \"OC\").";
+  "rather than guessing. cardNumber is digits/letters only, without a " +
+  "leading \"#\" even if one is printed on the label (e.g. \"9\", not " +
+  "\"#9\"). qualifiers are grading qualifier codes appended to the grade " +
+  "(e.g. \"OC\").";
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
