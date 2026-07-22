@@ -14,7 +14,12 @@ function toCsvValue(value: string | undefined): string {
 export function recordsToCsv(records: CardRecord[]): string {
   const rows = records.map((r) =>
     [r.certNumber, r.grade, r.gradeLabel ?? "", r.year, r.brand, r.subject, r.cardNumber ?? "", r.variety ?? ""]
-      .map(toCsvValue)
+      // Uppercased to match every other surface in the app — the review form,
+      // the history/queue lists, and the Sheets export all force-uppercase
+      // (see ReviewForm's uppercaseInput and sheets.ts). The normalizer no
+      // longer casing-normalizes text fields, so this is the single place that
+      // sets the exported casing.
+      .map((value) => toCsvValue(value.toUpperCase()))
       .join(",")
   );
   return [CSV_HEADER.join(","), ...rows].join("\n");

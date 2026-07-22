@@ -455,7 +455,7 @@ export function CaptureQueueList({
             disabled={selectedIds.size === 0}
           >
             <Text style={[styles.deleteBarButtonText, selectedIds.size === 0 && styles.deleteBarButtonTextInert]}>
-              Discard {selectedIds.size} card{selectedIds.size === 1 ? "" : "s"}.
+              Discard {selectedIds.size} card{selectedIds.size === 1 ? "" : "s"}
             </Text>
           </TouchableOpacity>
         </View>

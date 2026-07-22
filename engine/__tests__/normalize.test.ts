@@ -38,46 +38,46 @@ describe("normalizePsaLabel — real label regression suite", () => {
     }
   });
 
-  it("reads certNumber on at least 23/24", () => {
+  it("reads certNumber on at least 24/25", () => {
     const { correct, total } = accuracy("certNumber");
-    expect(total).toBe(24);
-    expect(correct).toBeGreaterThanOrEqual(23);
+    expect(total).toBe(25);
+    expect(correct).toBeGreaterThanOrEqual(24);
   });
 
-  it("reads year on at least 23/24", () => {
+  it("reads year on at least 24/25", () => {
     const { correct, total } = accuracy("year");
-    expect(correct).toBeGreaterThanOrEqual(23);
-    expect(total).toBe(24);
+    expect(correct).toBeGreaterThanOrEqual(24);
+    expect(total).toBe(25);
   });
 
-  it("reads grade on at least 22/24", () => {
+  it("reads grade on at least 23/25", () => {
     const { correct, total } = accuracy("grade");
-    expect(correct).toBeGreaterThanOrEqual(22);
-    expect(total).toBe(24);
-  });
-
-  it("reads gradeLabel on at least 22/24", () => {
-    const { correct, total } = accuracy("gradeLabel", looseEquals);
-    expect(correct).toBeGreaterThanOrEqual(22);
-    expect(total).toBe(24);
-  });
-
-  it("reads brand on at least 22/24 (loose casing/spacing match)", () => {
-    const { correct, total } = accuracy("brand", looseEquals);
-    expect(correct).toBeGreaterThanOrEqual(22);
-    expect(total).toBe(24);
-  });
-
-  it("reads subject on at least 23/24 (loose casing/spacing match)", () => {
-    const { correct, total } = accuracy("subject", looseEquals);
     expect(correct).toBeGreaterThanOrEqual(23);
-    expect(total).toBe(24);
+    expect(total).toBe(25);
   });
 
-  it("reads cardNumber on at least 21/23", () => {
+  it("reads gradeLabel on at least 23/25", () => {
+    const { correct, total } = accuracy("gradeLabel", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(23);
+    expect(total).toBe(25);
+  });
+
+  it("reads brand on at least 23/25 (loose casing/spacing match)", () => {
+    const { correct, total } = accuracy("brand", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(23);
+    expect(total).toBe(25);
+  });
+
+  it("reads subject on at least 24/25 (loose casing/spacing match)", () => {
+    const { correct, total } = accuracy("subject", looseEquals);
+    expect(correct).toBeGreaterThanOrEqual(24);
+    expect(total).toBe(25);
+  });
+
+  it("reads cardNumber on at least 22/24", () => {
     const { correct, total } = accuracy("cardNumber", looseEquals);
-    expect(correct).toBeGreaterThanOrEqual(21);
-    expect(total).toBe(23);
+    expect(correct).toBeGreaterThanOrEqual(22);
+    expect(total).toBe(24);
   });
 
   it("reads variety on at least 11/15 (loose match; two documented gaps)", () => {
@@ -93,7 +93,7 @@ describe("normalizePsaLabel — real label regression suite", () => {
     expect(twoColumn!.result.fields.grade).toBe("10");
     expect(twoColumn!.result.fields.gradeLabel).toBe("GEM MT");
     expect(twoColumn!.result.fields.year).toBe("2019");
-    expect(twoColumn!.result.fields.subject).toBe("Cam Reddish");
+    expect(twoColumn!.result.fields.subject).toBe("CAM REDDISH");
     expect(twoColumn!.result.fields.cardNumber).toBe("109");
   });
 
@@ -155,7 +155,7 @@ describe("normalizePsaLabel — merged PSA/cert-number row", () => {
     const result = normalizePsaLabel(syntheticColumn(["1989 FLEER", "BILL RIPKEN", "BLACK BOX OVER ERROR 10", "PSA 12345678"]));
     expect(result.fields.certNumber).toBe("12345678");
     expect(result.fields.grade).toBe("10");
-    expect(result.fields.variety).toBe("Black Box Over Error");
+    expect(result.fields.variety).toBe("BLACK BOX OVER ERROR");
   });
 });
 
@@ -167,7 +167,7 @@ describe("normalizePsaLabel — subject/grade-label/grade-number all merged onto
   // SUBJECT_TRAILING_GRADE_LABEL_WITH_NUMBER in normalize.ts.
   it("splits subject, grade label, and grade number out of one merged row", () => {
     const result = normalizePsaLabel(syntheticColumn(["1983 FLEER #179", "WADE BOGGS NM-MT 8", "04069209", "FLEER", "Wade Boggs", "THIRD BASE"]));
-    expect(result.fields.subject).toBe("Wade Boggs");
+    expect(result.fields.subject).toBe("WADE BOGGS");
     expect(result.fields.gradeLabel).toBe("NM-MT");
     expect(result.fields.grade).toBe("8");
     expect(result.fields.certNumber).toBe("04069209");
@@ -191,7 +191,7 @@ describe("normalizePsaLabel — grade number without variety text", () => {
   it("still recovers a grade number merged with real variety text", () => {
     const result = normalizePsaLabel(syntheticColumn(["2019 PANINI REVOLUTION", "CAM REDDISH GEM MT", "CHINESE NEW YEAR - EMERALD 10", "PSA 47964340"]));
     expect(result.fields.grade).toBe("10");
-    expect(result.fields.variety).toBe("Chinese New Year - Emerald");
+    expect(result.fields.variety).toBe("CHINESE NEW YEAR - EMERALD");
   });
 });
 
@@ -206,7 +206,7 @@ describe("normalizePsaLabel — Authentic labels never get a guessed numeric gra
     expect(result.fields.gradeLabel).toBe("AUTHENTIC");
     expect(result.fields.grade).toBe("");
     expect(result.fields.certNumber).toBe("12345678");
-    expect(result.fields.variety).toBe("Gold Refractor 25");
+    expect(result.fields.variety).toBe("GOLD REFRACTOR 25");
   });
 });
 
@@ -243,7 +243,7 @@ describe("normalizePsaLabel — grading qualifiers", () => {
     expect(result.fields.gradeLabel).toBe("EX-MT");
     expect(result.fields.qualifiers).toEqual(["MC"]);
     expect(result.fields.certNumber).toBe("71346317");
-    expect(result.fields.variety).toBe("J.koosman/n.ryan");
+    expect(result.fields.variety).toBe("J.KOOSMAN/N.RYAN");
   });
 
   it("extracts a qualifier merged onto the subject/grade-label/grade-number row", () => {
@@ -258,7 +258,7 @@ describe("normalizePsaLabel — grading qualifiers", () => {
     );
     expect(result.fields.grade).toBe("10 (OC)");
     expect(result.fields.qualifiers).toEqual(["OC"]);
-    expect(result.fields.variety).toBe("Chinese New Year - Emerald");
+    expect(result.fields.variety).toBe("CHINESE NEW YEAR - EMERALD");
   });
 
   it("leaves qualifiers undefined and grade unaffected when no qualifier code is present", () => {
@@ -283,7 +283,7 @@ describe("normalizePsaLabel — half-point-plus grade labels", () => {
     expect(result.fields.grade).toBe("8.5");
     expect(result.fields.certNumber).toBe("155287399");
     expect(result.fields.cardNumber).toBe("108");
-    expect(result.fields.variety).toBe("1st Edition");
+    expect(result.fields.variety).toBe("1ST EDITION");
   });
 
   it("still reads a plain grade label with no trailing +", () => {
@@ -323,7 +323,7 @@ describe("normalizePsaLabel — half-point-plus grade labels", () => {
     const result = normalizePsaLabel(
       syntheticColumn(["PSA", "1969 TOPPS #10", "JIM DUNAWAY NM +", "7.5", "25175543", "DUNAWAY", "BUFF. BILLS • DEFENSIVE TACKLE"])
     );
-    expect(result.fields.subject).toBe("Jim Dunaway");
+    expect(result.fields.subject).toBe("JIM DUNAWAY");
     expect(result.fields.gradeLabel).toBe("NM+");
     expect(result.fields.grade).toBe("7.5");
     expect(result.fields.certNumber).toBe("25175543");
@@ -333,7 +333,7 @@ describe("normalizePsaLabel — half-point-plus grade labels", () => {
     const result = normalizePsaLabel(
       syntheticColumn(["PSA", "1949 BOWMAN #100", "GIL HODGES EX – MT +", "6.5", "18427797", "B", "STEEL CITY II", "COLLECTIBLES"])
     );
-    expect(result.fields.subject).toBe("Gil Hodges");
+    expect(result.fields.subject).toBe("GIL HODGES");
     expect(result.fields.gradeLabel).toBe("EX-MT+");
     expect(result.fields.grade).toBe("6.5");
     expect(result.fields.certNumber).toBe("18427797");
@@ -347,8 +347,62 @@ describe("normalizePsaLabel — stray OCR glyphs in brand", () => {
   // "1968 TOPPS • #177" with no dot on the physical card.
   it("strips a stray bullet between brand and card number", () => {
     const result = normalizePsaLabel(syntheticColumn(["1968 TOPPS • #177", "METS ROOKIES", "71346317"]));
-    expect(result.fields.brand).toBe("Topps");
+    expect(result.fields.brand).toBe("TOPPS");
     expect(result.fields.cardNumber).toBe("177");
+  });
+});
+
+describe("normalizePsaLabel — '#' misread as '/' or '//'", () => {
+  // Confirmed on real captures: a printed "#001" came back from OCR as
+  // "//001" on one card and "/001" (single slash) on another. All three
+  // card-number patterns previously anchored on a literal "#" with no
+  // fallback, so the card number was silently lost and the "/"-prefixed text
+  // was left stuck as garbage on brand instead.
+  it("still recovers a trailing card number when '#' was read as '//'", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP //001", "LUFFY & ACE GEM MT", "10", "162860883"]));
+    expect(result.fields.brand).toBe("ONE PIECE ST30 JP");
+    expect(result.fields.cardNumber).toBe("001");
+  });
+
+  it("still recovers a trailing card number when '#' was read as a single '/'", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP /001", "LUFFY & ACE GEM MT", "10", "162860885"]));
+    expect(result.fields.brand).toBe("ONE PIECE ST30 JP");
+    expect(result.fields.cardNumber).toBe("001");
+  });
+
+  it("still recovers a standalone card-number line when '#' was read as '//'", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1983 FLEER", "WADE BOGGS", "//179", "NM-MT", "8", "04069209"]));
+    expect(result.fields.cardNumber).toBe("179");
+  });
+
+  it("still recovers a standalone card-number line when '#' was read as a single '/'", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1983 FLEER", "WADE BOGGS", "/179", "NM-MT", "8", "04069209"]));
+    expect(result.fields.cardNumber).toBe("179");
+  });
+
+  it("does not treat a directly-attached slash inside brand text as a card-number delimiter", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2024 BOWMAN CHROME M/B", "YOSHINOBU YAMAMOTO", "#73", "GEM MT", "10", "149004725"]));
+    expect(result.fields.brand).toBe("BOWMAN CHROME M/B");
+    expect(result.fields.cardNumber).toBe("73");
+  });
+});
+
+describe("normalizePsaLabel — subject row merged onto brand row, grade label isolated", () => {
+  // Real beta-tester capture — see the matching fixture
+  // "2026-one-piece-st30-luffy-ace-subject-merged-onto-brand-row" in
+  // realLabelSamples.ts for the full real-world context (three near-identical
+  // photos of the same card read fine; this one's row grouping differed).
+  it("leaves subject blank rather than reporting the grade label as the subject", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP LUFFY & ACE #001", "GEM MT", "10", "162860882"]));
+    expect(result.fields.subject).toBe("");
+    expect(result.fields.gradeLabel).toBe("GEM MT");
+    expect(result.fields.grade).toBe("10");
+    expect(result.fields.cardNumber).toBe("001");
+  });
+
+  it("does not double-count the grade-number line into variety", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP LUFFY & ACE #001", "GEM MT", "10", "162860882"]));
+    expect(result.fields.variety).toBeUndefined();
   });
 });
 
@@ -377,5 +431,128 @@ describe("groupIntoRows", () => {
     ];
     const rows = groupIntoRows(observations);
     expect(rows.map((row) => row.map((o) => o.text))).toEqual([["TOP"], ["BOTTOM"]]);
+  });
+});
+
+describe("normalizePsaLabel — grade label sorted onto the subject row (v1 Fix A)", () => {
+  // Real beta-tester capture (2018 Topps Chrome Update, Shohei Ohtani, cert
+  // 141108501). Raw OCR read correctly, but the grade label "GEM MT" sorted
+  // one row above the subject, landing where subjectIndex (= yearLineIndex + 1)
+  // expects the subject. The parser blanked the subject and the real name
+  // ("SHOHEI OHTANI 10") fell into the variety window, splitting into grade 10
+  // + variety "Shohei Ohtani". Now the next line is promoted to the subject
+  // (its trailing grade number stripped off) instead.
+  it("promotes the next line to subject when the grade label lands on the subject row", () => {
+    const result = normalizePsaLabel(
+      syntheticColumn([
+        "2018 TOPPS CHROME #HMT1",
+        "GEM MT",
+        "SHOHEI OHTANI 10",
+        "UPDATE 141108501",
+        "900",
+        "SHOHEI OHTANE",
+        "ANGELS® P/DH",
+      ])
+    );
+    expect(result.fields.subject).toBe("SHOHEI OHTANI");
+    expect(result.fields.grade).toBe("10");
+    expect(result.fields.gradeLabel).toBe("GEM MT");
+    expect(result.fields.certNumber).toBe("141108501");
+    expect(result.fields.cardNumber).toBe("HMT1");
+    // "UPDATE" (2018 Topps Chrome Update) was OCR-fused onto the cert row and
+    // is recovered into variety — see the cert-row-remainder describe below.
+    expect(result.fields.variety).toBe("UPDATE");
+  });
+
+  // Discriminator guard: when the line after the isolated grade label is a bare
+  // grade number (not real subject text), there is no separate subject line to
+  // promote — the subject genuinely merged up into the brand row. Leave it
+  // blank (this is the One Piece case; see the existing merged-onto-brand-row
+  // describe). Kept here to lock the two cases apart.
+  it("does NOT promote a bare grade-number line, leaving subject blank", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP LUFFY & ACE #001", "GEM MT", "10", "162860882"]));
+    expect(result.fields.subject).toBe("");
+    expect(result.fields.grade).toBe("10");
+    expect(result.fields.variety).toBeUndefined();
+  });
+});
+
+describe("normalizePsaLabel — GEM MT grade label with an OCR'd hyphen (v1 Fix B)", () => {
+  // PSA prints the grade-10 label spaced ("GEM MT"), but OCR sometimes renders
+  // a hyphen between the words like the genuinely-hyphenated NM-MT/EX-MT.
+  // GRADE_WORD previously allowed the dash on every compound label except GEM,
+  // so a hyphen there matched nothing and the grade (10, next line) was lost
+  // along with the label. Asserts the canonical spaced label is emitted.
+  it("reads a hyphenated GEM-MT as label 'GEM MT' and keeps the grade", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2019 TOPPS", "MIKE TROUT", "#100", "GEM-MT", "10", "46286211"]));
+    expect(result.fields.gradeLabel).toBe("GEM MT");
+    expect(result.fields.grade).toBe("10");
+  });
+});
+
+describe("normalizePsaLabel — short / vintage cert numbers (v1 Fix D)", () => {
+  // Older, unpadded PSA certs can be shorter than the modern 8+ digit format.
+  // A bare 5-digit cert was previously dropped (and with it the anchor boundary
+  // downstream). 4-digit is intentionally still rejected to avoid colliding
+  // with card-art numbers.
+  it("recovers a standalone 5-digit cert number", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1952 TOPPS", "MICKEY MANTLE", "#311", "GOOD", "2", "12345"]));
+    expect(result.fields.certNumber).toBe("12345");
+  });
+
+  it("does not mistake a 4-digit card-art number for the cert", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP #001", "LUFFY & ACE GEM MT", "10", "162860882", "6000", "3000"]));
+    expect(result.fields.certNumber).toBe("162860882");
+  });
+});
+
+describe("normalizePsaLabel — Authentic sub-designations (v1 Fix E)", () => {
+  // "Authentic Altered" / "Authentic Trimmed" are recognized as grade labels
+  // (previously only bare "AUTHENTIC" matched, so the label was lost), and
+  // still carry no numeric grade — the isAuthenticLabel guard matches on the
+  // "AUTHENTIC" prefix, not exact equality.
+  it("reads 'AUTHENTIC ALTERED' as the grade label with no numeric grade", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1986 FLEER", "MICHAEL JORDAN", "#57", "AUTHENTIC ALTERED", "44625871"]));
+    expect(result.fields.gradeLabel).toBe("AUTHENTIC ALTERED");
+    expect(result.fields.grade).toBe("");
+    expect(result.fields.certNumber).toBe("44625871");
+  });
+});
+
+describe("normalizePsaLabel — label text fused onto the cert row", () => {
+  // Real beta capture (2018 Topps Chrome Update, Shohei): the "UPDATE" set
+  // continuation is printed on its own row left of the cert number, and OCR
+  // fused them into one line ("UPDATE 141108501"). It sits on the cert
+  // boundary, so it's recovered into variety rather than dropped.
+  it("recovers a non-PSA set continuation sharing the cert row into variety", () => {
+    const result = normalizePsaLabel(
+      syntheticColumn(["2018 TOPPS CHROME #HMT1", "GEM MT", "SHOHEI OHTANI 10", "UPDATE 141108501"])
+    );
+    expect(result.fields.certNumber).toBe("141108501");
+    expect(result.fields.variety).toBe("UPDATE");
+  });
+
+  it("does not turn the 'PSA' logo sharing the cert row into variety", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1983 FLEER", "WADE BOGGS", "#179", "NM-MT", "8", "PSA 04069209"]));
+    expect(result.fields.certNumber).toBe("04069209");
+    expect(result.fields.variety).toBeUndefined();
+  });
+
+  it("does not turn a bare numeric artifact sharing the cert row into variety", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2026 ONE PIECE ST30 JP #001", "LUFFY & ACE GEM MT", "10", "6000 162860882"]));
+    expect(result.fields.certNumber).toBe("162860882");
+    expect(result.fields.variety).toBeUndefined();
+  });
+
+  // Real capture (1960 Hemmets Journal, Cassius Clay): the PSA barcode OCR'd as
+  // a gibberish letter blob ("HHHHHHL") and fused onto the cert row. It must
+  // not leak into variety alongside the real "HAND CUT" text.
+  it("keeps an OCR'd barcode blob sharing the cert row out of variety", () => {
+    const result = normalizePsaLabel(
+      syntheticColumn(["1960 HEMMETS JOURNAL #23", "CASSIUS CLAY MINT", "HAND CUT 9", "HHHHHHL 73878804", "23. Cassius Clay"])
+    );
+    expect(result.fields.certNumber).toBe("73878804");
+    expect(result.fields.grade).toBe("9");
+    expect(result.fields.variety).toBe("HAND CUT");
   });
 });

@@ -610,4 +610,31 @@ export const realLabelFixtures: NormalizeFixture[] = [
       subject: "Shohei Ohtani",
     },
   },
+  {
+    // Real beta-tester capture (debug_exports, cert 162860882) — three other
+    // photos of this exact same physical card (certs 162860883, 162860884,
+    // 162954336) all read correctly, with "LUFFY & ACE GEM MT" landing
+    // together on the subject row. On this one, groupIntoRows' bounding-box
+    // clustering put "LUFFY & ACE" on the year/brand row instead, leaving
+    // the subject row with nothing but the bare grade label "GEM MT" and the
+    // grade number "10" isolated on its own row after that. Before the fix,
+    // this produced subject "Gem Mt" (the grade label mistaken for the
+    // subject) and variety "10" (the grade number double-counted into the
+    // variety window). brand is left with "Luffy & Ace" still stuck in it —
+    // a documented, accepted gap (see the subject-extraction branch in
+    // normalize.ts for why it isn't recoverable) — but subject/variety no
+    // longer confidently report wrong data, and the blank subject brings
+    // confidence down enough to surface the card for review.
+    id: "2026-one-piece-st30-luffy-ace-subject-merged-onto-brand-row",
+    observations: syntheticColumn(["2026 ONE PIECE ST30 JP LUFFY & ACE #001", "GEM MT", "10", "162860882"]),
+    expected: {
+      certNumber: "162860882",
+      grade: "10",
+      gradeLabel: "GEM MT",
+      year: "2026",
+      brand: "One Piece St30 Jp Luffy & Ace",
+      subject: "",
+      cardNumber: "001",
+    },
+  },
 ];

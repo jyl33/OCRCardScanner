@@ -26,12 +26,12 @@ describe("recordsToCsv", () => {
     const csv = recordsToCsv([record({ cardNumber: undefined, variety: undefined })]);
     const lines = csv.split("\n");
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toBe("12345678,10,GEM MT,1990,Fleer,Larry Bird,,");
+    expect(lines[1]).toBe("12345678,10,GEM MT,1990,FLEER,LARRY BIRD,,");
   });
 
   it("quotes and escapes fields containing commas, quotes, or newlines", () => {
     const csv = recordsToCsv([record({ variety: 'Chinese New Year, "Emerald"' })]);
     const lines = csv.split("\n");
-    expect(lines[1]).toContain('"Chinese New Year, ""Emerald"""');
+    expect(lines[1]).toContain('"CHINESE NEW YEAR, ""EMERALD"""');
   });
 });

@@ -10,14 +10,29 @@ export interface NormalizeResult {
 
 const YEAR_LEAD = /^((?:19|20)\d{2}(?:-\d{2,4})?)\s*(.*)$/;
 const BARE_YEAR = /((?:19|20)\d{2}(?:-\d{2,4})?)/;
-const CERT_NUMBER = /^\d{6,10}$/;
+// Lower bound is 5, not 6, to catch older/unpadded PSA certs (modern labels
+// zero-pad to 8+, but not all vintage slabs do — a bare 5-digit cert was
+// otherwise dropped, which also collapsed the anchor boundary downstream).
+// Not lowered to 4: standalone 4-digit numbers collide too readily with
+// card-art noise (power/HP values like "6000") and unhashed card numbers.
+const CERT_NUMBER = /^\d{5,10}$/;
 // Fallback when the cert number's row merged with neighboring text (e.g.
 // "PSA 47964340") — the same row-merging behavior that motivated
 // TRAILING_CARD_NUMBER and GRADE_LABEL_WITH_NUMBER, just landing on the cert
 // row this time. Only used when no line is a clean, standalone cert number.
-const CERT_NUMBER_EMBEDDED = /(?:^|\s)(\d{6,10})(?:\s|$)/;
-const CARD_NUMBER_LINE = /^#\s*([A-Za-z0-9-]+)$/;
-const TRAILING_CARD_NUMBER = /^(.*\S)\s+#\s*([A-Za-z0-9-]+)$/;
+const CERT_NUMBER_EMBEDDED = /(?:^|\s)(\d{5,10})(?:\s|$)/;
+// "/" or "//" alongside the literal "#" — Vision sometimes misreads the "#"
+// glyph as one or two slashes (confirmed on real captures: printed "#001"
+// came back as both "//001" and, on a different card, "/001"). Without
+// this, the line/suffix matches neither pattern, so the card number is
+// silently lost and the "/001"/"//001" text is left stuck as unrecovered
+// garbage on whatever field it trails (usually brand). The required \s+
+// before this in TRAILING_CARD_NUMBER keeps it from misfiring on a
+// legitimate single "/" inside compound brand/variety text (e.g.
+// "Warlords/Sea", "Fa/Deoxys") — those are always directly attached with no
+// preceding space, unlike a printed "#" which always has one.
+const CARD_NUMBER_LINE = /^(?:#|\/{1,2})\s*([A-Za-z0-9-]+)$/;
+const TRAILING_CARD_NUMBER = /^(.*\S)\s+(?:#|\/{1,2})\s*([A-Za-z0-9-]+)$/;
 // Vision sometimes renders the hyphen in compound grade words as a wider
 // Unicode dash (en dash "–", etc.) rather than a plain ASCII hyphen —
 // accept any of them, not just "-".
@@ -33,7 +48,12 @@ const DASH = "[-\\u2010-\\u2015]";
 // Mint-Mint, grade 8) — listed after NM-MT so a full "NM-MT" is tried
 // first and "NM" doesn't just match the leading half of it (regex
 // backtracking would sort this out either way, but this keeps intent clear).
-const GRADE_WORD = `((?:GEM\\s*MT|MINT|NM\\s*${DASH}?\\s*MT|NM|EX\\s*${DASH}?\\s*MT|VG\\s*${DASH}?\\s*EX|EX|VG|GOOD|FR|PR|AUTHENTIC)\\s*\\+?)`;
+// "AUTHENTIC" carries an optional sub-designation on some slabs ("Authentic
+// Altered", "Authentic Trimmed") — accept it so the whole label is recognized
+// rather than failing to match and losing the grade label entirely. Extend the
+// sub-designation list as real ones turn up. isAuthenticLabel() below still
+// treats every Authentic variant as no-numeric-grade.
+const GRADE_WORD = `((?:GEM\\s*${DASH}?\\s*MT|MINT|NM\\s*${DASH}?\\s*MT|NM|EX\\s*${DASH}?\\s*MT|VG\\s*${DASH}?\\s*EX|EX|VG|GOOD|FR|PR|AUTHENTIC(?:\\s+(?:ALTERED|TRIMMED))?)\\s*\\+?)`;
 const GRADE_LABEL = new RegExp(`^${GRADE_WORD}$`, "i");
 // Grading qualifiers PSA appends after the grade number, e.g. "8 OC" or,
 // just as often, parenthesized with no space at all: "6(MC)". Not exhaustive
@@ -51,7 +71,11 @@ const PSA_LITERAL = /^PSA\.?$/i;
 // grade alongside it — a trailing number on an Authentic label is something
 // else (most often a print-run suffix like "/25" with the slash dropped by
 // OCR), never a grade. Everything else in GRADE_WORD does expect a number.
-const AUTHENTIC_GRADE_LABEL = "AUTHENTIC";
+// startsWith, not equality, so the sub-designated variants ("AUTHENTIC
+// ALTERED", "AUTHENTIC TRIMMED") get the same no-numeric-grade treatment.
+function isAuthenticLabel(label: string | undefined): boolean {
+  return !!label && label.startsWith("AUTHENTIC");
+}
 // Two-column labels (a right-side cell sharing a row with subject) get row-
 // merged into one line before this ever runs — see groupIntoRows. When that
 // happens, the grade label ends up trailing the subject text instead of on
@@ -152,11 +176,30 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
   // physical row). Fall back to an embedded match so the boundary below still
   // lands in the right place instead of silently vanishing.
   let certLineIndex = certIndex;
+  // Real label text that shared the cert number's row (OCR-fused onto it), once
+  // the cert number and the "PSA" logo are stripped off — most often a set-name
+  // continuation like "UPDATE" (2018 Topps Chrome Update), printed on its own
+  // row left of the cert. It sits on the cert boundary, so nothing downstream
+  // would otherwise capture it; folded into variety below.
+  let certRowRemainder: string | undefined;
   if (certIndex < 0) {
     const embeddedIndex = lines.findIndex((l) => CERT_NUMBER_EMBEDDED.test(l));
     if (embeddedIndex >= 0) {
-      certNumber = lines[embeddedIndex].match(CERT_NUMBER_EMBEDDED)![1];
+      const embeddedLine = lines[embeddedIndex];
+      certNumber = embeddedLine.match(CERT_NUMBER_EMBEDDED)![1];
       certLineIndex = embeddedIndex;
+      const remainder = stripStrayGlyphs(embeddedLine.replace(certNumber, "").trim());
+      // Require a letter so a bare numeric artifact sharing the row (e.g. a
+      // "6000" power value) isn't mistaken for label text; drop the "PSA" logo.
+      if (
+        remainder &&
+        /[A-Za-z]/.test(remainder) &&
+        !PSA_LITERAL.test(remainder) &&
+        !isDecorativeNoise(remainder) &&
+        !isLikelyBarcodeNoise(remainder)
+      ) {
+        certRowRemainder = remainder;
+      }
     }
   }
   // Everything from here on that scans for label fields stops at the cert
@@ -201,6 +244,11 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
   let gradeLabelFromSubject: string | undefined;
   let gradeFromSubject: string | undefined;
   let qualifierFromSubject: string | undefined;
+  // Set when the isolated-grade-label branch below promotes the *next* line up
+  // as the subject (the grade label sorted onto the row where the subject was
+  // expected) — excluded from the variety window later so the promoted text
+  // isn't also counted as variety.
+  let consumedSubjectLineIndex: number | undefined;
   let subjectText = rawSubjectLine;
   const subjectTrailingGradeWithNumber = rawSubjectLine.match(SUBJECT_TRAILING_GRADE_LABEL_WITH_NUMBER);
   if (subjectTrailingGradeWithNumber) {
@@ -226,20 +274,69 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
         gradeFromSubject = subjectTrailingNumber[2];
         qualifierFromSubject = subjectTrailingNumber[3]?.toUpperCase();
       }
+    } else if (GRADE_LABEL.test(rawSubjectLine) || GRADE_LABEL_WITH_NUMBER.test(rawSubjectLine)) {
+      // The grade label sorted onto the row where the subject was expected,
+      // leaving this row with nothing but the label itself — e.g. "GEM MT".
+      // Two sub-cases:
+      //   (a) The real subject is the *next* line down (the grade label just
+      //       jumped one row ahead of it in OCR read order), e.g. "GEM MT"
+      //       above "SHOHEI OHTANI 10". Promote that line as the subject,
+      //       stripping any trailing grade number that rode along, and mark it
+      //       consumed so the variety window doesn't double-count it.
+      //   (b) The subject genuinely merged *upward* into the year/brand row
+      //       instead (groupIntoRows bounding-box variance between otherwise-
+      //       identical photos), leaving no separate subject line at all —
+      //       the next line is a bare grade number / card number / cert, not
+      //       subject text. Leave subject blank: reporting the grade label as
+      //       the subject would be confidently wrong, and a blank brings
+      //       confidence down to surface the card for review. Not recovering
+      //       it from `brand` — a subject name has no closed vocabulary to
+      //       anchor on, so there's no reliable brand/subject split once merged.
+      const nextLine = contentStart < anchorLimit ? lines[contentStart] : undefined;
+      const looksLikeSubject =
+        nextLine !== undefined &&
+        /[A-Za-z]/.test(nextLine) &&
+        !isDecorativeNoise(nextLine) &&
+        !CARD_NUMBER_LINE.test(nextLine) &&
+        !PSA_LITERAL.test(nextLine) &&
+        !GRADE_LABEL.test(nextLine) &&
+        !GRADE_LABEL_WITH_NUMBER.test(nextLine);
+      if (looksLikeSubject) {
+        const trailingNumber = nextLine!.match(TRAILING_GRADE_NUMBER);
+        if (trailingNumber) {
+          subjectText = trailingNumber[1].trim();
+          gradeFromSubject = trailingNumber[2];
+          qualifierFromSubject = trailingNumber[3]?.toUpperCase();
+        } else {
+          subjectText = nextLine!;
+        }
+        consumedSubjectLineIndex = contentStart;
+      } else {
+        subjectText = "";
+      }
     }
   }
-  const subject = subjectText ? titleCase(subjectText) : "";
+  const subject = subjectText;
 
   const gradeLabelIndex = lines.slice(0, anchorLimit).findIndex((l) => GRADE_LABEL.test(l) || GRADE_LABEL_WITH_NUMBER.test(l));
   let gradeLabel: string | undefined;
   let grade = "";
   let qualifiers: string[] | undefined;
+  // Set when the branch below consumes a *separate* line as the grade
+  // number (as opposed to `combined`, where label and number share one
+  // line) — excluded from the variety window later so it isn't
+  // double-counted as variety text on top of being the grade. Excluding
+  // just this one index, rather than shifting contentStart wholesale, keeps
+  // any legitimate variety/card-number text on lines *before* this one
+  // (e.g. a standalone "#8" card-number row, or real variety text) still in
+  // play — those aren't "consumed" by anything.
+  let consumedGradeNumberLineIndex: number | undefined;
   if (gradeLabelIndex >= 0) {
     const line = lines[gradeLabelIndex];
     const combined = line.match(GRADE_LABEL_WITH_NUMBER);
     if (combined) {
       gradeLabel = cleanGradeLabel(combined[1]);
-      if (gradeLabel !== AUTHENTIC_GRADE_LABEL) {
+      if (!isAuthenticLabel(gradeLabel)) {
         grade = combined[2];
         if (combined[3]) qualifiers = [combined[3].toUpperCase()];
       }
@@ -247,9 +344,10 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
       gradeLabel = cleanGradeLabel(line);
       const nextLine = lines[gradeLabelIndex + 1];
       const nextLineGrade = nextLine?.match(GRADE_NUMBER);
-      if (nextLineGrade && gradeLabel !== AUTHENTIC_GRADE_LABEL) {
+      if (nextLineGrade && !isAuthenticLabel(gradeLabel)) {
         grade = nextLineGrade[1];
         if (nextLineGrade[2]) qualifiers = [nextLineGrade[2].toUpperCase()];
+        consumedGradeNumberLineIndex = gradeLabelIndex + 1;
       }
     }
   } else if (gradeLabelFromSubject) {
@@ -258,7 +356,7 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     // "WADE BOGGS NM-MT 8"), it's already captured; otherwise it's recovered
     // below from wherever it trails in the variety window.
     gradeLabel = gradeLabelFromSubject;
-    if (gradeFromSubject && gradeLabel !== AUTHENTIC_GRADE_LABEL) {
+    if (gradeFromSubject && !isAuthenticLabel(gradeLabel)) {
       grade = gradeFromSubject;
       if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
     }
@@ -267,10 +365,20 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     // goes with it is recovered from a bare trailing number on the subject
     // line above (see the TRAILING_GRADE_NUMBER check there), if present.
     gradeLabel = gradeLabelFromBrand;
-    if (gradeFromSubject && gradeLabel !== AUTHENTIC_GRADE_LABEL) {
+    if (gradeFromSubject && !isAuthenticLabel(gradeLabel)) {
       grade = gradeFromSubject;
       if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
     }
+  }
+
+  // The grade label was found on its own line (gradeLabelIndex >= 0), but its
+  // number didn't sit directly under it — it rode along on the line promoted
+  // up as the subject instead (see the subject row-shift recovery above, e.g.
+  // "GEM MT" over "SHOHEI OHTANI 10"). That promoted line is excluded from the
+  // variety window, so recover its trailing grade number here or it's lost.
+  if (!grade && gradeFromSubject && gradeLabel && !isAuthenticLabel(gradeLabel)) {
+    grade = gradeFromSubject;
+    if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
   }
 
   if (!cardNumber) {
@@ -289,9 +397,17 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
   const varietyWindowEnd = anchorIndex >= 0 ? anchorIndex : anchorLimit;
   let variety: string | undefined;
   if (varietyWindowEnd > contentStart) {
-    const varietyLines = lines.slice(contentStart, varietyWindowEnd).filter((l) => !isDecorativeNoise(l));
+    const varietyLines = lines
+      .slice(contentStart, varietyWindowEnd)
+      .filter(
+        (l, i) =>
+          !isDecorativeNoise(l) &&
+          !isLikelyBarcodeNoise(l) &&
+          contentStart + i !== consumedGradeNumberLineIndex &&
+          contentStart + i !== consumedSubjectLineIndex
+      );
 
-    if (!grade && gradeLabel !== AUTHENTIC_GRADE_LABEL && varietyLines.length > 0) {
+    if (!grade && !isAuthenticLabel(gradeLabel) && varietyLines.length > 0) {
       const lastIndex = varietyLines.length - 1;
       const lastLine = varietyLines[lastIndex];
       const bareGrade = lastLine.match(GRADE_NUMBER);
@@ -313,8 +429,16 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     }
 
     if (varietyLines.length > 0) {
-      variety = titleCase(varietyLines.join(" "));
+      variety = varietyLines.join(" ");
     }
+  }
+
+  // Text that shared the cert row (e.g. a "UPDATE" set continuation) is label
+  // content too — append it so it isn't lost to the cert boundary. Appended
+  // rather than prepended since any variety-window text is the more specific
+  // parallel/insert name.
+  if (certRowRemainder) {
+    variety = variety ? `${variety} ${certRowRemainder}` : certRowRemainder;
   }
 
   // Qualifiers ride along with the grade on the label itself ("6(MC)"), so
@@ -327,7 +451,7 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
     grade: gradeWithQualifiers,
     gradeLabel,
     year: year ?? "",
-    brand: titleCase(brand),
+    brand,
     subject,
     cardNumber,
     variety,
@@ -375,6 +499,17 @@ function isDecorativeNoise(line: string): boolean {
   return /^(.)\1+$/.test(line.replace(/\s+/g, ""));
 }
 
+// The PSA barcode often OCRs as a gibberish letter blob — a single spaceless
+// token with a long repeated-character run ("HHHHHHL") or all consonants
+// ("LKJHGF"). Stricter than isDecorativeNoise (which only catches a token
+// that's *entirely* one repeated character); used to keep barcode misreads out
+// of variety. Real label words are spaced or carry a vowel, so they're spared.
+function isLikelyBarcodeNoise(s: string): boolean {
+  if (/\s/.test(s)) return false;
+  if (/(.)\1{3,}/.test(s)) return true;
+  return s.length >= 5 && /^[A-Za-z]+$/.test(s) && !/[AEIOU]/i.test(s);
+}
+
 // Vision occasionally hallucinates a lone punctuation glyph (bullet, middle
 // dot, asterisk) as its own text block where nothing is actually printed —
 // not a real separator on the label. Strips any word that's made up
@@ -396,16 +531,11 @@ function cleanGradeLabel(s: string): string {
     .replace(/\s+/g, " ")
     .replace(DASH_WITH_SPACING, "-")
     .replace(/\s*\+/g, "+")
+    // PSA prints the grade-10 label spaced ("GEM MT"), unlike the hyphenated
+    // NM-MT / EX-MT / VG-EX. GRADE_WORD tolerates an OCR'd dash between GEM and
+    // MT (see its DASH allowance); canonicalize it back to the printed spacing.
+    .replace(/GEM-MT/g, "GEM MT")
     .trim();
-}
-
-function titleCase(s: string): string {
-  if (s.length === 0) return s;
-  return s
-    .toLowerCase()
-    .split(" ")
-    .map((word) => (word.length === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1)))
-    .join(" ");
 }
 
 // Named for what it actually measures — presence of expected fields, not
