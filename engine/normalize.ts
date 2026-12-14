@@ -457,11 +457,24 @@ const BGS_SUBGRADE = /\b(?:CENTERING|CORNERS|EDGES|SURFACE)\b/i;
 // own list rather than reusing GRADE_WORD because "GEM MINT" (BGS 9.5) is a
 // different label from PSA's "GEM MT" (10).
 const BGS_GRADE_WORD = `(PRISTINE|GEM\\s*MINT|MINT|NM\\s*${DASH}?\\s*MT|NM|EX\\s*${DASH}?\\s*MT|EX|VG\\s*${DASH}?\\s*EX|VG|GOOD|FAIR|POOR|AUTHENTIC(?:\\s+(?:ALTERED|TRIMMED))?)`;
-// The grade label sits wherever OCR put it — usually trailing the top subgrade
-// row ("... CORNERS 9.5 GEM MINT") or on its own line ("PRISTINE") — so it's
-// searched anywhere on a line, not anchored.
-const BGS_GRADE_WORD_SEARCH = new RegExp(BGS_GRADE_WORD, "i");
-const BGS_AUTOGRAPH = /\bAUTOGRAPH\b/i;
+// The grade label sits wherever OCR put it — its own line ("PRISTINE"), trailing
+// the top subgrade row ("... CORNERS 9.5 GEM MINT"), or inline on the subject
+// row — so it's searched anywhere on a line. Word-bounded so "EX" (BGS grade 4)
+// doesn't match inside a name like "ALEX".
+const BGS_GRADE_WORD_SEARCH = new RegExp(`\\b${BGS_GRADE_WORD}\\b`, "i");
+// Global variant, for scrubbing a grade word that bled onto the subject row.
+const BGS_GRADE_WORD_STRIP = new RegExp(`\\b${BGS_GRADE_WORD}\\b`, "gi");
+// A subgrade cell ("CENTERING 10", "SURFACE 9.5"). Stripped off every line since
+// OCR sometimes inlines the whole grid onto the subject/insert row. The trailing
+// \b stops the number from eating into a longer run — e.g. a cert that directly
+// follows a dropped subgrade value ("SURFACE 0012889329").
+const BGS_SUBGRADE_SEQ = /\b(?:CENTERING|CORNERS|EDGES|SURFACE)\s+\d{1,2}(?:\.\d)?\b/gi;
+// Autograph marker; OCR sometimes pluralizes it ("AUTOGRAPHS").
+const BGS_AUTOGRAPH = /\bAUTOGRAPHS?\b/i;
+// A standalone grade value (1-10, half steps) in prose — used to pull an
+// autograph grade off an insert row ("AUTOGRAPHS BLACKOUT 10"). Bounded to a
+// real grade so it won't grab a serial/print-run number.
+const BGS_LONE_GRADE = /(?:^|\s)(10|[1-9](?:\.\d)?)(?=\s|$)/;
 // Subject row: "#<card> <player> [insert] <grade> [autoGrade]". Matching from
 // the "#" ignores any logo ("B") or parallel-color word that OCR prefixed.
 const BGS_SUBJECT_LINE = /#\s*([A-Za-z0-9]+)\s+(.+\S)\s*$/;
@@ -504,8 +517,17 @@ export function normalizeBgsLabel(observations: TextObservation[]): NormalizeRes
 // Lines-based core (see normalizePsaLabelLines) so the Review screen can
 // re-parse from stored raw OCR text when the grader is overridden.
 function normalizeBgsLabelLines(lines: string[]): NormalizeResult {
-  const cert = extractCert(lines);
-  const boundary = cert.lineIndex >= 0 ? cert.lineIndex : lines.length;
+  // Strip subgrade cells ("CENTERING 10", "SURFACE 9.5") off every line first —
+  // they're noise, and OCR sometimes inlines the whole grid onto the subject or
+  // insert row. The grade label / cert that share those rows survive.
+  const clean = lines.map((l) => l.replace(BGS_SUBGRADE_SEQ, " ").replace(/\s+/g, " ").trim());
+
+  const cert = extractCert(clean);
+  const boundary = cert.lineIndex >= 0 ? cert.lineIndex : clean.length;
+
+  // The "AUTOGRAPH(S)" marker can land anywhere — the insert row, or the cert
+  // row below the field boundary — so scan every line, not just the label body.
+  const hasAutograph = clean.some((l) => BGS_AUTOGRAPH.test(l));
 
   let year: string | undefined;
   let yearLineIndex = -1;
@@ -516,10 +538,9 @@ function normalizeBgsLabelLines(lines: string[]): NormalizeResult {
   let gradeLabel: string | undefined;
   let grade = "";
   let autographGrade: string | undefined;
-  let hasAutograph = false;
 
   for (let i = 0; i < boundary; i++) {
-    const line = lines[i];
+    const line = clean[i];
 
     // Year + brand — the first line carrying a year.
     if (yearLineIndex < 0) {
@@ -532,17 +553,14 @@ function normalizeBgsLabelLines(lines: string[]): NormalizeResult {
       }
     }
 
-    // Overall grade label — the BGS grade word wherever it landed: trailing the
-    // top subgrade row ("... CORNERS 9.5 GEM MINT") or on its own ("PRISTINE").
+    // Overall grade label — the BGS grade word wherever it landed (its own row,
+    // trailing the subgrade row, or inline on the subject row).
     if (gradeLabel === undefined) {
       const gw = line.match(BGS_GRADE_WORD_SEARCH);
       if (gw) gradeLabel = cleanGradeLabel(gw[1]);
     }
-    if (BGS_AUTOGRAPH.test(line)) hasAutograph = true;
 
-    // Subject row — "#<card> <player> [insert] <grade> [autoGrade]". The card
-    // number and the overall grade both ride here; the label came off the
-    // subgrade row above.
+    // Subject row — "#<card> <player> [insert] <grade> [autoGrade]".
     if (subjectLineIndex < 0) {
       const m = line.match(BGS_SUBJECT_LINE);
       if (m) {
@@ -554,27 +572,38 @@ function normalizeBgsLabelLines(lines: string[]): NormalizeResult {
           if (trailing[2]) autographGrade = trailing[2];
           rest = rest.slice(0, trailing.index).trim();
         }
+        // Scrub a grade word that bled onto the row ("... PRISTINE 10").
+        rest = rest.replace(BGS_GRADE_WORD_STRIP, " ").replace(/\s+/g, " ").trim();
         subject = rest;
         subjectLineIndex = i;
       }
     }
   }
 
-  // A lone second trailing number without an "AUTOGRAPH" marker anywhere isn't
-  // an autograph grade — don't invent one.
+  // A second trailing number without an "AUTOGRAPH" marker anywhere isn't an
+  // autograph grade — don't invent one.
   if (!hasAutograph) autographGrade = undefined;
 
   // Variety — insert/parallel prose between the brand row and the subject row
   // ("WAVE", "SIGNATURES", "ROOKIE UPPER ECHELON AUTOS"), with logo tokens
-  // stripped. Inserts that OCR merged onto the subject row instead ("SUNDAY
-  // KINGS") stay in subject — a documented BGS gap pending more samples.
+  // stripped. On a dual-graded autograph whose auto grade rides this row
+  // ("AUTOGRAPHS BLACKOUT 10"), pull that lone number out as the autograph grade
+  // rather than leaving it in the parallel text. Inserts that OCR merged onto
+  // the subject row instead ("SUNDAY KINGS") stay in subject — a documented gap.
   const varietyStart = (yearLineIndex >= 0 ? yearLineIndex : 0) + 1;
   const varietyEnd = subjectLineIndex >= 0 ? subjectLineIndex : varietyStart;
   const varietyParts: string[] = [];
   for (let i = varietyStart; i < varietyEnd; i++) {
-    const line = lines[i];
+    const line = clean[i];
     if (BGS_SUBGRADE.test(line) || isDecorativeNoise(line) || isLikelyBarcodeNoise(line) || FILENAME_LIKE.test(line)) continue;
-    const cleaned = stripStrayGlyphs(line.replace(BGS_LOGO_STRIP, " ").replace(/\s+/g, " ")).trim();
+    let cleaned = stripStrayGlyphs(line.replace(BGS_LOGO_STRIP, " ").replace(/\s+/g, " ")).trim();
+    if (hasAutograph && autographGrade === undefined) {
+      const lone = cleaned.match(BGS_LONE_GRADE);
+      if (lone) {
+        autographGrade = lone[1];
+        cleaned = (cleaned.slice(0, lone.index ?? 0) + " " + cleaned.slice((lone.index ?? 0) + lone[0].length)).replace(/\s+/g, " ").trim();
+      }
+    }
     if (cleaned) varietyParts.push(cleaned);
   }
   const variety = varietyParts.length > 0 ? varietyParts.join(" ") : undefined;

@@ -26,6 +26,8 @@ interface BgsSample {
     certNumber: string;
     variety?: string;
     autographGrade?: string;
+    /** Player the subject must contain. Defaults to "JUSTIN HERBERT" (most samples). */
+    subjectContains?: string;
   };
 }
 
@@ -133,6 +135,33 @@ const bgsSamples: BgsSample[] = [
       autographGrade: "10",
     },
   },
+  {
+    // Different layout from the Herbert samples: subgrades OCR'd *inline* on the
+    // subject row, the grade label (PRISTINE) inline too, and the autograph
+    // grade on the insert row next to BECKETT rather than trailing the subject.
+    // Caught three bugs — grade label matched "EX" inside "ALEX", subgrades
+    // polluted the subject, and the auto grade wasn't recovered.
+    id: "2017-topps-high-tek-autographs-blackout-bregman-auto",
+    lines: [
+      "Shop live events Discover exclus",
+      "2017 TOPPS HIGH TEK",
+      "AUTOGRAPHS BLACKOUT 10 BECKETT",
+      "#HTABR ALEX BREGMAN CENTERING 10 CORNERS 10 PRISTINE 10",
+      "EDGES 10 SURFACE 9.5 0010286481 AUTOGRAPH",
+      "SMER",
+    ],
+    expected: {
+      year: "2017",
+      brand: "TOPPS HIGH TEK",
+      cardNumber: "HTABR",
+      grade: "10",
+      gradeLabel: "PRISTINE",
+      certNumber: "0010286481",
+      variety: "AUTOGRAPHS BLACKOUT",
+      autographGrade: "10",
+      subjectContains: "ALEX BREGMAN",
+    },
+  },
 ];
 
 describe("detectGrader", () => {
@@ -175,7 +204,7 @@ describe("normalizeBgsLabel — real captures", () => {
       expect(fields.variety).toBe(sample.expected.variety);
     }
     // subject always carries the player, even where an insert bleeds in.
-    expect(fields.subject).toContain("JUSTIN HERBERT");
+    expect(fields.subject).toContain(sample.expected.subjectContains ?? "JUSTIN HERBERT");
   });
 
   // The Review-screen grader override re-parses from stored raw OCR text. That
