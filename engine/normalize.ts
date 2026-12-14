@@ -93,6 +93,33 @@ const SUBJECT_TRAILING_GRADE_LABEL_WITH_NUMBER = new RegExp(
 // each merged with a different left-column neighbor.
 const TRAILING_GRADE_NUMBER = new RegExp(`^(.*\\S)\\s+(\\d{1,2}(?:\\.\\d)?)${OPTIONAL_QUALIFIER_SUFFIX}$`, "i");
 
+// Every PSA grade label encodes exactly one numeric grade — the label *is* the
+// grade in words — so when OCR captures the label but drops the big grade digit
+// (seen on a real capture: a 1999 Pokemon Charizard PSA PR 1 whose thin "1" in
+// the grade box never registered, leaving only the "PR" word), the number can be
+// recovered from the label with no ambiguity. Keys are canonical cleanGradeLabel
+// output. Authentic is intentionally absent — it carries no numeric grade.
+const GRADE_LABEL_TO_NUMBER: Record<string, string> = {
+  "GEM MT": "10",
+  MINT: "9",
+  "NM-MT+": "8.5",
+  "NM-MT": "8",
+  "NM+": "7.5",
+  NM: "7",
+  "EX-MT+": "6.5",
+  "EX-MT": "6",
+  "EX+": "5.5",
+  EX: "5",
+  "VG-EX+": "4.5",
+  "VG-EX": "4",
+  "VG+": "3.5",
+  VG: "3",
+  "GOOD+": "2.5",
+  GOOD: "2",
+  FR: "1.5",
+  PR: "1",
+};
+
 /**
  * Groups OCR text observations into rows by vertical position, then sorts
  * each row left-to-right. Two-column PSA labels (year/brand paired with a
@@ -299,6 +326,32 @@ function normalizePsaLabelLines(lines: string[]): NormalizeResult {
         residual[i] = trailing[1].trim();
         break;
       }
+    }
+
+    // Fallback: PSA's right-side grade box stacks the label over the big number,
+    // and OCR's row banding can place that number *above* the label line, out of
+    // reach of the below-label scan above. When a label was found but no number
+    // rode with it or sat below it, claim the nearest bare grade-number line
+    // above the label: it's the other half of the same box.
+    if (!grade && gradeLabelLineIndex >= 0) {
+      for (let i = gradeLabelLineIndex - 1; i > yearLineIndex; i--) {
+        if (!isBareGradeNumber[i]) continue;
+        const m = residual[i].match(GRADE_NUMBER)!;
+        grade = m[1];
+        if (m[2]) qualifiers = [m[2].toUpperCase()];
+        residual[i] = "";
+        break;
+      }
+    }
+
+    // Last resort: the grade digit never made it into the OCR at all — not above,
+    // below, or beside the label (confirmed on real low-grade captures where the
+    // thin grade box digit fails to register). The label alone determines the
+    // grade on the PSA scale, so derive it. Deterministic, and the human review
+    // step still lets it be corrected before export.
+    if (!grade && gradeLabel) {
+      const derived = GRADE_LABEL_TO_NUMBER[gradeLabel];
+      if (derived) grade = derived;
     }
   }
 

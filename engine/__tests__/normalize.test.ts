@@ -340,6 +340,81 @@ describe("normalizePsaLabel — half-point-plus grade labels", () => {
   });
 });
 
+describe("normalizePsaLabel — grade digit missing from OCR", () => {
+  // Real device capture (1999 Pokemon Game Charizard-Holo Shadowless, PSA PR 1,
+  // cert 48258539). Raw OCR of this slab:
+  //   "1999 POKEMON GAME #4" / "CHARIZARD — HOLO PR" / "SHADOWLESS" / "48258539"
+  // The big "1" in the grade box never registered — the grade digit is simply
+  // absent from the text, so grade came back blank (flagged required on the
+  // review screen) while "PR" (merged onto the subject row) read fine. Since a
+  // PSA label word deterministically encodes its grade, derive the number: PR = 1.
+  it("derives the grade from the label when the digit never OCR'd (Charizard PR 1)", () => {
+    const result = normalizePsaLabel(
+      syntheticColumn([
+        "ack Nfl Guard Yugioh Mtg",
+        "1999 POKEMON GAME #4",
+        "CHARIZARD — HOLO PR",
+        "SHADOWLESS",
+        "48258539",
+        "STAGE 2 Evolves from Chormeleon",
+      ])
+    );
+    expect(result.fields.gradeLabel).toBe("PR");
+    expect(result.fields.grade).toBe("1");
+    expect(result.fields.certNumber).toBe("48258539");
+    expect(result.fields.cardNumber).toBe("4");
+    expect(result.fields.subject).toBe("CHARIZARD — HOLO"); // em dash preserved from OCR
+    expect(result.fields.variety).toBe("SHADOWLESS");
+  });
+
+  // Also handles the layout where the digit did OCR but banded above the label.
+  it("claims a bare grade number sitting above the grade label", () => {
+    const result = normalizePsaLabel(
+      syntheticColumn(["1999 POKEMON GAME", "CHARIZARD - HOLO", "SHADOWLESS", "#4", "1", "PR", "48258539"])
+    );
+    expect(result.fields.grade).toBe("1");
+    expect(result.fields.gradeLabel).toBe("PR");
+    expect(result.fields.variety).toBe("SHADOWLESS");
+  });
+
+  // The PSA scale is a complete label→grade map — each label word, and its "+"
+  // half-step, encodes exactly one grade. Derivation covers the whole scale.
+  it.each([
+    ["GEM MT", "10"],
+    ["MINT", "9"],
+    ["NM-MT", "8"],
+    ["NM", "7"],
+    ["EX-MT", "6"],
+    ["EX", "5"],
+    ["VG-EX", "4"],
+    ["VG", "3"],
+    ["GOOD", "2"],
+    ["FR", "1.5"],
+    ["PR", "1"],
+    ["NM-MT+", "8.5"],
+    ["VG+", "3.5"],
+  ])("derives grade %s from label when the digit is absent", (label, grade) => {
+    const result = normalizePsaLabel(syntheticColumn(["1983 FLEER", `WADE BOGGS ${label}`, "#179", "04069209"]));
+    expect(result.fields.gradeLabel).toBe(label);
+    expect(result.fields.grade).toBe(grade);
+  });
+
+  // Authentic has no numeric grade, so derivation must never invent one.
+  it("does not derive a grade for an Authentic label", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2000 BOWMAN", "SOME PLAYER AUTHENTIC", "#12", "99887766"]));
+    expect(result.fields.gradeLabel).toBe("AUTHENTIC");
+    expect(result.fields.grade).toBe("");
+  });
+
+  // Guard against stealing a digit: when the real number is present (below the
+  // label), it's read as-is, never overridden by derivation.
+  it("still reads the printed grade from below the label when it's there", () => {
+    const result = normalizePsaLabel(syntheticColumn(["1983 FLEER", "WADE BOGGS", "#179", "NM-MT", "8", "04069209"]));
+    expect(result.fields.grade).toBe("8");
+    expect(result.fields.gradeLabel).toBe("NM-MT");
+  });
+});
+
 describe("normalizePsaLabel — stray OCR glyphs in brand", () => {
   // Vision occasionally hallucinates a lone bullet/middle-dot as its own text
   // block where nothing is actually printed on the label — not a real
