@@ -1,12 +1,13 @@
-import { linesFromObservations, normalizePsaLabel } from "./normalize";
+import { linesFromObservations, normalizeLabel } from "./normalize";
 import { onDeviceOcrReader } from "./ocr";
 import { CardRecord, SchemaVersion } from "./schema";
 import { OcrReader, ReadInput, ReadOutcome, TextObservation } from "./types";
 
-const SCHEMA_VERSION: SchemaVersion = 1;
+const SCHEMA_VERSION: SchemaVersion = 2;
 
 /**
- * Single-item, async read: OCR -> normalize -> CardRecord. No cache, no
+ * Single-item, async read: OCR -> normalize -> CardRecord. The grader (PSA/BGS)
+ * is detected from the label and drives which normalizer runs. No cache, no
  * barcode, no cloud fallback yet — those are separate readers that will sit
  * behind the same OcrReader/ReadOutcome shape (build order steps 5, 7, 8).
  *
@@ -37,11 +38,11 @@ export async function readCard(input: ReadInput, reader: OcrReader = onDeviceOcr
     };
   }
 
-  const { fields, confidence } = normalizePsaLabel(observations);
+  const { fields, confidence, grader } = normalizeLabel(observations);
 
   const record: CardRecord = {
     schemaVersion: SCHEMA_VERSION,
-    grader: "PSA",
+    grader,
     ...fields,
     meta: {
       readMethod: "on-device-ocr",

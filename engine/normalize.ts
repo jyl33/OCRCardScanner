@@ -167,278 +167,163 @@ export function linesFromObservations(observations: TextObservation[]): string[]
  * reliably. Left as free text rather than guessed.
  */
 export function normalizePsaLabel(observations: TextObservation[]): NormalizeResult {
-  const lines = linesFromObservations(observations);
+  return normalizePsaLabelLines(linesFromObservations(observations));
+}
 
-  const certIndex = lines.findIndex((l) => CERT_NUMBER.test(l));
-  let certNumber = certIndex >= 0 ? lines[certIndex] : "";
-  // Row merging can fuse the cert number onto a neighboring line (most often
-  // "PSA 47964340" — the "PSA" logo text and the cert number land in the same
-  // physical row). Fall back to an embedded match so the boundary below still
-  // lands in the right place instead of silently vanishing.
-  let certLineIndex = certIndex;
-  // Real label text that shared the cert number's row (OCR-fused onto it), once
-  // the cert number and the "PSA" logo are stripped off — most often a set-name
-  // continuation like "UPDATE" (2018 Topps Chrome Update), printed on its own
-  // row left of the cert. It sits on the cert boundary, so nothing downstream
-  // would otherwise capture it; folded into variety below.
-  let certRowRemainder: string | undefined;
-  if (certIndex < 0) {
-    const embeddedIndex = lines.findIndex((l) => CERT_NUMBER_EMBEDDED.test(l));
-    if (embeddedIndex >= 0) {
-      const embeddedLine = lines[embeddedIndex];
-      certNumber = embeddedLine.match(CERT_NUMBER_EMBEDDED)![1];
-      certLineIndex = embeddedIndex;
-      const remainder = stripStrayGlyphs(embeddedLine.replace(certNumber, "").trim());
-      // Require a letter so a bare numeric artifact sharing the row (e.g. a
-      // "6000" power value) isn't mistaken for label text; drop the "PSA" logo.
-      if (
-        remainder &&
-        /[A-Za-z]/.test(remainder) &&
-        !PSA_LITERAL.test(remainder) &&
-        !isDecorativeNoise(remainder) &&
-        !isLikelyBarcodeNoise(remainder)
-      ) {
-        certRowRemainder = remainder;
-      }
-    }
-  }
-  // Everything from here on that scans for label fields stops at the cert
-  // number line. Trailing lines after it are consistently noise in real
-  // label reads (repeated subject name, team, position) — but with the
-  // whole slab now in frame (not just the label strip), they could just as
-  // easily be text from the card's own art. Nothing past this boundary is
-  // label content.
-  const anchorLimit = certLineIndex >= 0 ? certLineIndex : lines.length;
+// Lines-based core, split out so the Review screen can re-parse from a record's
+// stored `meta.rawText` (which is exactly these reconstructed lines joined by
+// "\n") without needing the original observations — see normalizeAsGrader.
+function normalizePsaLabelLines(lines: string[]): NormalizeResult {
+  // ---- Cert number: the one unambiguous bottom anchor. Everything below it is
+  // card-art / repeated noise, never label content, so it also bounds the region
+  // the rest of this scans. ----
+  const cert = extractCert(lines);
+  const boundary = cert.lineIndex >= 0 ? cert.lineIndex : lines.length;
 
-  const { year, brandCandidate, yearLineIndex } = extractYearAndBrand(lines);
-  let brand = brandCandidate;
+  // ---- Per-line anchor extraction ----
+  // Every self-identifying token — year, card number ("#12"), grade label
+  // (closed vocabulary), the "PSA" logo, barcode/decorative noise — is stripped
+  // from whatever line OCR merged it onto, wherever that is, leaving prose
+  // "residual" text per line. Field roles (brand / subject / variety) are then
+  // assigned from those residuals by position. Because the anchors are consumed
+  // in place, one that merged onto a neighbour's row no longer displaces that
+  // neighbour — which is what the old per-merge-pattern branches existed to undo.
+  const residual: string[] = new Array(boundary).fill("");
+  // A line consumed *entirely* by a role anchor (card number / grade label /
+  // "PSA") ends the variety region below it. A bare grade number does NOT — on
+  // an Authentic label that number is a print-run suffix that stays as variety.
+  const isBoundaryAnchor: boolean[] = new Array(boundary).fill(false);
+  // A line that is just a grade number ("8", "10", "8 OC"). Kept in residual so
+  // an Authentic print-run number survives as variety, but flagged so it never
+  // becomes the subject and can be claimed as the grade below.
+  const isBareGradeNumber: boolean[] = new Array(boundary).fill(false);
+
+  let year: string | undefined;
+  let yearLineIndex = -1;
   let cardNumber: string | undefined;
-
-  const trailingCardNumber = brand.match(TRAILING_CARD_NUMBER);
-  if (trailingCardNumber) {
-    brand = trailingCardNumber[1].trim();
-    cardNumber = trailingCardNumber[2].toUpperCase();
-  }
-
-  // Two-column labels can merge the grade label onto the year/brand row
-  // instead of the subject row, when its bounding box lands vertically
-  // closer to that row during groupIntoRows (e.g. "2024 TOPPS NOW GEM MT")
-  // — the mirror image of SUBJECT_TRAILING_GRADE_LABEL below, just landing
-  // one row earlier. The grade number that belongs with it typically still
-  // lands on the subject row instead (see gradeLabelFromBrand's use below).
-  let gradeLabelFromBrand: string | undefined;
-  const brandTrailingGrade = brand.match(SUBJECT_TRAILING_GRADE_LABEL);
-  if (brandTrailingGrade) {
-    brand = brandTrailingGrade[1].trim();
-    gradeLabelFromBrand = cleanGradeLabel(brandTrailingGrade[2]);
-  }
-
-  // Subject sits on the line right after wherever year/brand actually landed —
-  // not always line 1. A stray leading line (e.g. a "PSA" logo detected as its
-  // own text block before the year) shifts everything down by one, and this
-  // must shift with it or subject/variety pick up the wrong line entirely.
-  const subjectIndex = yearLineIndex >= 0 ? yearLineIndex + 1 : 1;
-  const contentStart = subjectIndex + 1;
-  const rawSubjectLine = lines.length > subjectIndex ? lines[subjectIndex] : "";
-
-  let gradeLabelFromSubject: string | undefined;
-  let gradeFromSubject: string | undefined;
-  let qualifierFromSubject: string | undefined;
-  // Set when the isolated-grade-label branch below promotes the *next* line up
-  // as the subject (the grade label sorted onto the row where the subject was
-  // expected) — excluded from the variety window later so the promoted text
-  // isn't also counted as variety.
-  let consumedSubjectLineIndex: number | undefined;
-  let subjectText = rawSubjectLine;
-  const subjectTrailingGradeWithNumber = rawSubjectLine.match(SUBJECT_TRAILING_GRADE_LABEL_WITH_NUMBER);
-  if (subjectTrailingGradeWithNumber) {
-    subjectText = subjectTrailingGradeWithNumber[1].trim();
-    gradeLabelFromSubject = cleanGradeLabel(subjectTrailingGradeWithNumber[2]);
-    gradeFromSubject = subjectTrailingGradeWithNumber[3];
-    qualifierFromSubject = subjectTrailingGradeWithNumber[4]?.toUpperCase();
-  } else {
-    const subjectTrailingGrade = rawSubjectLine.match(SUBJECT_TRAILING_GRADE_LABEL);
-    if (subjectTrailingGrade) {
-      subjectText = subjectTrailingGrade[1].trim();
-      gradeLabelFromSubject = cleanGradeLabel(subjectTrailingGrade[2]);
-    } else if (gradeLabelFromBrand) {
-      // Grade label already recovered from the year/brand row above — if the
-      // subject row ends in a bare grade number with no label of its own
-      // (the label and number landed on two different merged rows instead
-      // of together), that trailing number is still the grade, not part of
-      // the subject, e.g. "SHOHEI OHTANI 10" after "... GEM MT" landed a
-      // row earlier.
-      const subjectTrailingNumber = rawSubjectLine.match(TRAILING_GRADE_NUMBER);
-      if (subjectTrailingNumber) {
-        subjectText = subjectTrailingNumber[1].trim();
-        gradeFromSubject = subjectTrailingNumber[2];
-        qualifierFromSubject = subjectTrailingNumber[3]?.toUpperCase();
-      }
-    } else if (GRADE_LABEL.test(rawSubjectLine) || GRADE_LABEL_WITH_NUMBER.test(rawSubjectLine)) {
-      // The grade label sorted onto the row where the subject was expected,
-      // leaving this row with nothing but the label itself — e.g. "GEM MT".
-      // Two sub-cases:
-      //   (a) The real subject is the *next* line down (the grade label just
-      //       jumped one row ahead of it in OCR read order), e.g. "GEM MT"
-      //       above "SHOHEI OHTANI 10". Promote that line as the subject,
-      //       stripping any trailing grade number that rode along, and mark it
-      //       consumed so the variety window doesn't double-count it.
-      //   (b) The subject genuinely merged *upward* into the year/brand row
-      //       instead (groupIntoRows bounding-box variance between otherwise-
-      //       identical photos), leaving no separate subject line at all —
-      //       the next line is a bare grade number / card number / cert, not
-      //       subject text. Leave subject blank: reporting the grade label as
-      //       the subject would be confidently wrong, and a blank brings
-      //       confidence down to surface the card for review. Not recovering
-      //       it from `brand` — a subject name has no closed vocabulary to
-      //       anchor on, so there's no reliable brand/subject split once merged.
-      const nextLine = contentStart < anchorLimit ? lines[contentStart] : undefined;
-      const looksLikeSubject =
-        nextLine !== undefined &&
-        /[A-Za-z]/.test(nextLine) &&
-        !isDecorativeNoise(nextLine) &&
-        !CARD_NUMBER_LINE.test(nextLine) &&
-        !PSA_LITERAL.test(nextLine) &&
-        !GRADE_LABEL.test(nextLine) &&
-        !GRADE_LABEL_WITH_NUMBER.test(nextLine);
-      if (looksLikeSubject) {
-        const trailingNumber = nextLine!.match(TRAILING_GRADE_NUMBER);
-        if (trailingNumber) {
-          subjectText = trailingNumber[1].trim();
-          gradeFromSubject = trailingNumber[2];
-          qualifierFromSubject = trailingNumber[3]?.toUpperCase();
-        } else {
-          subjectText = nextLine!;
-        }
-        consumedSubjectLineIndex = contentStart;
-      } else {
-        subjectText = "";
-      }
-    }
-  }
-  const subject = subjectText;
-
-  const gradeLabelIndex = lines.slice(0, anchorLimit).findIndex((l) => GRADE_LABEL.test(l) || GRADE_LABEL_WITH_NUMBER.test(l));
   let gradeLabel: string | undefined;
+  let gradeLabelLineIndex = -1;
   let grade = "";
   let qualifiers: string[] | undefined;
-  // Set when the branch below consumes a *separate* line as the grade
-  // number (as opposed to `combined`, where label and number share one
-  // line) — excluded from the variety window later so it isn't
-  // double-counted as variety text on top of being the grade. Excluding
-  // just this one index, rather than shifting contentStart wholesale, keeps
-  // any legitimate variety/card-number text on lines *before* this one
-  // (e.g. a standalone "#8" card-number row, or real variety text) still in
-  // play — those aren't "consumed" by anything.
-  let consumedGradeNumberLineIndex: number | undefined;
-  if (gradeLabelIndex >= 0) {
-    const line = lines[gradeLabelIndex];
-    const combined = line.match(GRADE_LABEL_WITH_NUMBER);
-    if (combined) {
-      gradeLabel = cleanGradeLabel(combined[1]);
-      if (!isAuthenticLabel(gradeLabel)) {
-        grade = combined[2];
-        if (combined[3]) qualifiers = [combined[3].toUpperCase()];
-      }
-    } else {
-      gradeLabel = cleanGradeLabel(line);
-      const nextLine = lines[gradeLabelIndex + 1];
-      const nextLineGrade = nextLine?.match(GRADE_NUMBER);
-      if (nextLineGrade && !isAuthenticLabel(gradeLabel)) {
-        grade = nextLineGrade[1];
-        if (nextLineGrade[2]) qualifiers = [nextLineGrade[2].toUpperCase()];
-        consumedGradeNumberLineIndex = gradeLabelIndex + 1;
+
+  for (let i = 0; i < boundary; i++) {
+    let text = lines[i];
+
+    // Year — the first line that carries one; the rest of that line is the brand.
+    if (yearLineIndex < 0) {
+      const y = stripLeadingYear(text);
+      if (y.year) {
+        year = y.year;
+        yearLineIndex = i;
+        text = y.rest;
       }
     }
-  } else if (gradeLabelFromSubject) {
-    // Two-column label: grade label trailed the subject line instead of
-    // appearing on its own row. If the grade number rode along too (e.g.
-    // "WADE BOGGS NM-MT 8"), it's already captured; otherwise it's recovered
-    // below from wherever it trails in the variety window.
-    gradeLabel = gradeLabelFromSubject;
-    if (gradeFromSubject && !isAuthenticLabel(gradeLabel)) {
-      grade = gradeFromSubject;
-      if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
+
+    // Card number ("#12" / "/12", whole-line or trailing prose). First one wins.
+    const cn = takeCardNumber(text);
+    if (cn) {
+      if (cardNumber === undefined) cardNumber = cn.cardNumber;
+      if (cn.rest === "") isBoundaryAnchor[i] = true;
+      text = cn.rest;
     }
-  } else if (gradeLabelFromBrand) {
-    // Grade label trailed the year/brand line instead — the number that
-    // goes with it is recovered from a bare trailing number on the subject
-    // line above (see the TRAILING_GRADE_NUMBER check there), if present.
-    gradeLabel = gradeLabelFromBrand;
-    if (gradeFromSubject && !isAuthenticLabel(gradeLabel)) {
-      grade = gradeFromSubject;
-      if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
-    }
-  }
 
-  // The grade label was found on its own line (gradeLabelIndex >= 0), but its
-  // number didn't sit directly under it — it rode along on the line promoted
-  // up as the subject instead (see the subject row-shift recovery above, e.g.
-  // "GEM MT" over "SHOHEI OHTANI 10"). That promoted line is excluded from the
-  // variety window, so recover its trailing grade number here or it's lost.
-  if (!grade && gradeFromSubject && gradeLabel && !isAuthenticLabel(gradeLabel)) {
-    grade = gradeFromSubject;
-    if (qualifierFromSubject) qualifiers = [qualifierFromSubject];
-  }
-
-  if (!cardNumber) {
-    const cardNumberLine = lines.slice(contentStart, anchorLimit).find((l) => CARD_NUMBER_LINE.test(l));
-    if (cardNumberLine) {
-      cardNumber = cardNumberLine.match(CARD_NUMBER_LINE)![1].toUpperCase();
-    }
-  }
-
-  // No internal anchor (card number / "PSA" / grade label line) between
-  // subject and the cert boundary just means the label didn't have one —
-  // the cert boundary itself is still a trustworthy end for the variety
-  // window, so fall back to it rather than skipping variety/grade-number
-  // recovery entirely.
-  const anchorIndex = findAnchorIndex(lines, contentStart, anchorLimit);
-  const varietyWindowEnd = anchorIndex >= 0 ? anchorIndex : anchorLimit;
-  let variety: string | undefined;
-  if (varietyWindowEnd > contentStart) {
-    const varietyLines = lines
-      .slice(contentStart, varietyWindowEnd)
-      .filter(
-        (l, i) =>
-          !isDecorativeNoise(l) &&
-          !isLikelyBarcodeNoise(l) &&
-          contentStart + i !== consumedGradeNumberLineIndex &&
-          contentStart + i !== consumedSubjectLineIndex
-      );
-
-    if (!grade && !isAuthenticLabel(gradeLabel) && varietyLines.length > 0) {
-      const lastIndex = varietyLines.length - 1;
-      const lastLine = varietyLines[lastIndex];
-      const bareGrade = lastLine.match(GRADE_NUMBER);
-      if (bareGrade) {
-        // The grade number landed on its own row with no variety text next to
-        // it — without this, it falls through to the variety join below and
-        // gets misread as the variety while grade stays blank.
-        grade = bareGrade[1];
-        if (bareGrade[2]) qualifiers = [bareGrade[2].toUpperCase()];
-        varietyLines.pop();
-      } else {
-        const trailingGradeNumber = lastLine.match(TRAILING_GRADE_NUMBER);
-        if (trailingGradeNumber) {
-          grade = trailingGradeNumber[2];
-          if (trailingGradeNumber[3]) qualifiers = [trailingGradeNumber[3].toUpperCase()];
-          varietyLines[lastIndex] = trailingGradeNumber[1].trim();
+    // Grade label (+ number if it rode along on the same line). First one wins.
+    if (gradeLabel === undefined) {
+      const gl = takeGradeLabel(text);
+      if (gl) {
+        gradeLabel = gl.gradeLabel;
+        gradeLabelLineIndex = i;
+        if (gl.grade && !isAuthenticLabel(gradeLabel)) {
+          grade = gl.grade;
+          if (gl.qualifier) qualifiers = [gl.qualifier];
         }
+        if (gl.rest === "") isBoundaryAnchor[i] = true;
+        text = gl.rest;
       }
     }
 
-    if (varietyLines.length > 0) {
-      variety = varietyLines.join(" ");
+    // "PSA" logo / barcode / decorative noise — not prose. PSA bounds the
+    // variety region; barcode/decorative are merely skipped (they can appear
+    // between two real variety lines).
+    const cleaned = stripStrayGlyphs(text).trim();
+    if (cleaned && PSA_LITERAL.test(cleaned)) {
+      isBoundaryAnchor[i] = true;
+      text = "";
+    } else if (cleaned && (isDecorativeNoise(cleaned) || isLikelyBarcodeNoise(cleaned))) {
+      text = "";
+    } else {
+      text = cleaned;
     }
+
+    if (text && GRADE_NUMBER.test(text)) {
+      isBareGradeNumber[i] = true;
+    }
+
+    residual[i] = text;
+  }
+
+  const brand = yearLineIndex >= 0 ? residual[yearLineIndex] : "";
+
+  // ---- Subject = the first prose residual below the year/brand line ----
+  // (skipping bare grade-number lines, which are never the subject). Falls to
+  // line 1 when no year was found, matching where the subject otherwise sits.
+  const afterBrandLine = yearLineIndex >= 0 ? yearLineIndex : 0;
+  let subjectLineIndex = -1;
+  for (let i = afterBrandLine + 1; i < boundary; i++) {
+    if (residual[i] !== "" && !isBareGradeNumber[i]) {
+      subjectLineIndex = i;
+      break;
+    }
+  }
+
+  // ---- Grade number, when the label didn't already carry it ----
+  // Scanned bottom-up from just below the grade label (or the subject, if no
+  // label line): the grade number is the lowest 1-10 value above the cert —
+  // either a bare line ("8") or trailing a two-column prose row ("SHOHEI
+  // OHTANI 10"). Skipped for Authentic, which never has a numeric grade, so its
+  // trailing print-run number is left in residual to become variety.
+  if (!grade && !isAuthenticLabel(gradeLabel)) {
+    const scanStart = (gradeLabelLineIndex >= 0 ? gradeLabelLineIndex : subjectLineIndex) + 1;
+    for (let i = boundary - 1; i >= Math.max(scanStart, 0); i--) {
+      if (isBareGradeNumber[i]) {
+        const m = residual[i].match(GRADE_NUMBER)!;
+        grade = m[1];
+        if (m[2]) qualifiers = [m[2].toUpperCase()];
+        residual[i] = "";
+        break;
+      }
+      const trailing = residual[i].match(TRAILING_GRADE_NUMBER);
+      if (trailing) {
+        grade = trailing[2];
+        if (trailing[3]) qualifiers = [trailing[3].toUpperCase()];
+        residual[i] = trailing[1].trim();
+        break;
+      }
+    }
+  }
+
+  const subject = subjectLineIndex >= 0 ? residual[subjectLineIndex] : "";
+
+  // ---- Variety = prose residuals below the subject, up to the first role
+  // anchor (grade label / card# / PSA). Bare grade numbers and barcode noise
+  // are skipped, not treated as boundaries. ----
+  let variety: string | undefined;
+  if (subjectLineIndex >= 0) {
+    const parts: string[] = [];
+    for (let i = subjectLineIndex + 1; i < boundary; i++) {
+      if (isBoundaryAnchor[i]) break;
+      if (residual[i] === "") continue;
+      parts.push(residual[i]);
+    }
+    if (parts.length > 0) variety = parts.join(" ");
   }
 
   // Text that shared the cert row (e.g. a "UPDATE" set continuation) is label
   // content too — append it so it isn't lost to the cert boundary. Appended
   // rather than prepended since any variety-window text is the more specific
   // parallel/insert name.
-  if (certRowRemainder) {
-    variety = variety ? `${variety} ${certRowRemainder}` : certRowRemainder;
+  if (cert.rowRemainder) {
+    variety = variety ? `${variety} ${cert.rowRemainder}` : cert.rowRemainder;
   }
 
   // Qualifiers ride along with the grade on the label itself ("6(MC)"), so
@@ -447,7 +332,7 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
   const gradeWithQualifiers = qualifiers && qualifiers.length > 0 ? `${grade} (${qualifiers.join(", ")})` : grade;
 
   const fields: NormalizedFields = {
-    certNumber,
+    certNumber: cert.certNumber,
     grade: gradeWithQualifiers,
     gradeLabel,
     year: year ?? "",
@@ -463,36 +348,250 @@ export function normalizePsaLabel(observations: TextObservation[]): NormalizeRes
   return { fields, confidence };
 }
 
-function extractYearAndBrand(lines: string[]): { year?: string; brandCandidate: string; yearLineIndex: number } {
-  const first = lines[0] ?? "";
-  const leadMatch = first.match(YEAR_LEAD);
-  if (leadMatch) {
-    return { year: leadMatch[1], brandCandidate: stripStrayGlyphs(leadMatch[2]), yearLineIndex: 0 };
+// Cert number + the bottom boundary of label content. Prefers a clean
+// standalone line; falls back to a number embedded in a merged row (e.g. "PSA
+// 47964340"), capturing any non-logo text that shared that row (a set-name
+// continuation like "UPDATE") for variety.
+function extractCert(lines: string[]): { certNumber: string; lineIndex: number; rowRemainder?: string } {
+  const idx = lines.findIndex((l) => CERT_NUMBER.test(l));
+  if (idx >= 0) return { certNumber: lines[idx], lineIndex: idx };
+
+  const embeddedIndex = lines.findIndex((l) => CERT_NUMBER_EMBEDDED.test(l));
+  if (embeddedIndex >= 0) {
+    const line = lines[embeddedIndex];
+    const certNumber = line.match(CERT_NUMBER_EMBEDDED)![1];
+    const remainder = stripStrayGlyphs(line.replace(certNumber, "").trim());
+    // Require a letter so a bare numeric artifact sharing the row (e.g. a
+    // "6000" power value) isn't mistaken for label text; drop the "PSA" logo
+    // and OCR'd barcode blobs.
+    const rowRemainder =
+      remainder &&
+      /[A-Za-z]/.test(remainder) &&
+      !PSA_LITERAL.test(remainder) &&
+      !isDecorativeNoise(remainder) &&
+      !isLikelyBarcodeNoise(remainder)
+        ? remainder
+        : undefined;
+    return { certNumber, lineIndex: embeddedIndex, rowRemainder };
   }
 
-  // Primary path failed (line 0 isn't "year ...") — scan for a line that
-  // merely contains a year anywhere, e.g. a leading logo/branding line pushed
-  // the real year+brand line down. Still take the rest of that same line as
-  // the brand candidate, same as the primary path does.
-  for (let i = 0; i < lines.length; i++) {
-    const bareMatch = lines[i].match(BARE_YEAR);
-    if (bareMatch) {
-      const remainder = lines[i].slice((bareMatch.index ?? 0) + bareMatch[0].length).trim();
-      return { year: bareMatch[1], brandCandidate: stripStrayGlyphs(remainder), yearLineIndex: i };
-    }
-  }
-
-  return { year: undefined, brandCandidate: "", yearLineIndex: -1 };
+  return { certNumber: "", lineIndex: -1 };
 }
 
-function findAnchorIndex(lines: string[], fromIndex: number, limit: number): number {
-  for (let i = fromIndex; i < limit; i++) {
+// Splits a leading year token off a line, returning the year and the remaining
+// (brand) text. Tries the anchored "year ..." shape first, then a year appearing
+// anywhere on the line (a leading logo can push the year off column 0).
+function stripLeadingYear(line: string): { year?: string; rest: string } {
+  const lead = line.match(YEAR_LEAD);
+  if (lead) return { year: lead[1], rest: stripStrayGlyphs(lead[2]) };
+
+  const bare = line.match(BARE_YEAR);
+  if (bare) {
+    const rest = line.slice((bare.index ?? 0) + bare[0].length).trim();
+    return { year: bare[1], rest: stripStrayGlyphs(rest) };
+  }
+
+  return { rest: line };
+}
+
+// Strips a card number ("#12" / "/12", whole-line or trailing prose) off a
+// line, returning the number and the remaining prose. Null if there's none.
+function takeCardNumber(text: string): { cardNumber: string; rest: string } | null {
+  const whole = text.match(CARD_NUMBER_LINE);
+  if (whole) return { cardNumber: whole[1].toUpperCase(), rest: "" };
+
+  const trailing = text.match(TRAILING_CARD_NUMBER);
+  if (trailing) return { cardNumber: trailing[2].toUpperCase(), rest: trailing[1].trim() };
+
+  return null;
+}
+
+// Strips a grade label (and the grade number, if it rode along on the same
+// line) off a line, returning them and the remaining prose. Handles both the
+// whole-line shapes ("GEM MT", "NM-MT 8") and the trailing shapes where the
+// label merged onto prose ("CAM REDDISH GEM MT", "WADE BOGGS NM-MT 8"). Null if
+// there's no grade label.
+function takeGradeLabel(
+  text: string
+): { gradeLabel: string; grade?: string; qualifier?: string; rest: string } | null {
+  const wholeWithNumber = text.match(GRADE_LABEL_WITH_NUMBER);
+  if (wholeWithNumber) {
+    return { gradeLabel: cleanGradeLabel(wholeWithNumber[1]), grade: wholeWithNumber[2], qualifier: wholeWithNumber[3]?.toUpperCase(), rest: "" };
+  }
+
+  const whole = text.match(GRADE_LABEL);
+  if (whole) return { gradeLabel: cleanGradeLabel(whole[1]), rest: "" };
+
+  const trailingWithNumber = text.match(SUBJECT_TRAILING_GRADE_LABEL_WITH_NUMBER);
+  if (trailingWithNumber) {
+    return {
+      gradeLabel: cleanGradeLabel(trailingWithNumber[2]),
+      grade: trailingWithNumber[3],
+      qualifier: trailingWithNumber[4]?.toUpperCase(),
+      rest: trailingWithNumber[1].trim(),
+    };
+  }
+
+  const trailing = text.match(SUBJECT_TRAILING_GRADE_LABEL);
+  if (trailing) return { gradeLabel: cleanGradeLabel(trailing[2]), rest: trailing[1].trim() };
+
+  return null;
+}
+
+// ============================================================================
+// BGS (Beckett) labels
+// ============================================================================
+// BGS slabs lay out differently from PSA: a vertical BECKETT logo, then
+// year/brand, an optional insert/parallel line, then a "#<num> <player>" line
+// (the card number LEADS the subject, unlike PSA), a 2x2 subgrade grid
+// (centering / corners / edges / surface — ignored; only the overall grade is
+// kept), and a right-hand cluster of the overall grade number, its label, and
+// the cert. Built against two hand-modeled sample labels — harden against real
+// captures (raw OCR row-clustering of the subgrade grid and the big grade digit
+// is the main unknown), same Phase-0 loop the PSA normalizer went through.
+
+const BGS_LOGO = /\b(?:BECKETT|BGS)\b/i;
+const BGS_LOGO_STRIP = /\b(?:BECKETT|BGS)\b\.?/gi;
+const BGS_SUBGRADE = /\b(?:CENTERING|CORNERS|EDGES|SURFACE)\b/i;
+// BGS grade vocabulary: 10 Pristine, 9.5 Gem Mint, 9 Mint, 8.5/8 NM-MT, ... Its
+// own list rather than reusing GRADE_WORD because "GEM MINT" (BGS 9.5) is a
+// different label from PSA's "GEM MT" (10).
+const BGS_GRADE_WORD = `(PRISTINE|GEM\\s*MINT|MINT|NM\\s*${DASH}?\\s*MT|NM|EX\\s*${DASH}?\\s*MT|EX|VG\\s*${DASH}?\\s*EX|VG|GOOD|FAIR|POOR|AUTHENTIC(?:\\s+(?:ALTERED|TRIMMED))?)`;
+// The grade label sits wherever OCR put it — usually trailing the top subgrade
+// row ("... CORNERS 9.5 GEM MINT") or on its own line ("PRISTINE") — so it's
+// searched anywhere on a line, not anchored.
+const BGS_GRADE_WORD_SEARCH = new RegExp(BGS_GRADE_WORD, "i");
+const BGS_AUTOGRAPH = /\bAUTOGRAPH\b/i;
+// Subject row: "#<card> <player> [insert] <grade> [autoGrade]". Matching from
+// the "#" ignores any logo ("B") or parallel-color word that OCR prefixed.
+const BGS_SUBJECT_LINE = /#\s*([A-Za-z0-9]+)\s+(.+\S)\s*$/;
+// One or two grade numbers trailing the subject row: "9.5", or "9.5 10" on a
+// dual-graded autograph (overall then autograph).
+const BGS_TRAILING_GRADES = /\s+(\d{1,2}(?:\.\d)?)(?:\s+(\d{1,2}(?:\.\d)?))?\s*$/;
+const FILENAME_LIKE = /\.(?:webp|jpe?g|png|heic|heif|gif)$/i;
+
+/** Which grading company's label this is, inferred from OCR cues. Defaults to PSA. */
+export function detectGrader(observations: TextObservation[]): "PSA" | "BGS" {
+  const text = linesFromObservations(observations).join(" ").toUpperCase();
+  // The BECKETT/BGS logo is the primary cue; the subgrade vocabulary is a
+  // strong fallback for when the logo doesn't OCR cleanly.
+  if (BGS_LOGO.test(text) || BGS_SUBGRADE.test(text)) return "BGS";
+  return "PSA";
+}
+
+/** Detects the grader and routes to the matching normalizer, tagging the result. */
+export function normalizeLabel(observations: TextObservation[]): NormalizeResult & { grader: "PSA" | "BGS" } {
+  const grader = detectGrader(observations);
+  const result = grader === "BGS" ? normalizeBgsLabel(observations) : normalizePsaLabel(observations);
+  return { ...result, grader };
+}
+
+/**
+ * Re-parses a record's stored raw OCR text under an explicitly chosen grader —
+ * the Review screen's grader override. `rawText` is exactly the reconstructed
+ * lines the original read used (linesFromObservations(...).join("\n")), so this
+ * reproduces that read's field extraction without the original observations.
+ */
+export function normalizeAsGrader(rawText: string, grader: "PSA" | "BGS"): NormalizeResult {
+  const lines = rawText.split("\n").filter((line) => line.trim().length > 0);
+  return grader === "BGS" ? normalizeBgsLabelLines(lines) : normalizePsaLabelLines(lines);
+}
+
+export function normalizeBgsLabel(observations: TextObservation[]): NormalizeResult {
+  return normalizeBgsLabelLines(linesFromObservations(observations));
+}
+
+// Lines-based core (see normalizePsaLabelLines) so the Review screen can
+// re-parse from stored raw OCR text when the grader is overridden.
+function normalizeBgsLabelLines(lines: string[]): NormalizeResult {
+  const cert = extractCert(lines);
+  const boundary = cert.lineIndex >= 0 ? cert.lineIndex : lines.length;
+
+  let year: string | undefined;
+  let yearLineIndex = -1;
+  let brand = "";
+  let cardNumber: string | undefined;
+  let subject = "";
+  let subjectLineIndex = -1;
+  let gradeLabel: string | undefined;
+  let grade = "";
+  let autographGrade: string | undefined;
+  let hasAutograph = false;
+
+  for (let i = 0; i < boundary; i++) {
     const line = lines[i];
-    if (CARD_NUMBER_LINE.test(line) || PSA_LITERAL.test(line) || GRADE_LABEL.test(line) || GRADE_LABEL_WITH_NUMBER.test(line)) {
-      return i;
+
+    // Year + brand — the first line carrying a year.
+    if (yearLineIndex < 0) {
+      const y = stripLeadingYear(line);
+      if (y.year) {
+        year = y.year;
+        yearLineIndex = i;
+        brand = y.rest;
+        continue;
+      }
+    }
+
+    // Overall grade label — the BGS grade word wherever it landed: trailing the
+    // top subgrade row ("... CORNERS 9.5 GEM MINT") or on its own ("PRISTINE").
+    if (gradeLabel === undefined) {
+      const gw = line.match(BGS_GRADE_WORD_SEARCH);
+      if (gw) gradeLabel = cleanGradeLabel(gw[1]);
+    }
+    if (BGS_AUTOGRAPH.test(line)) hasAutograph = true;
+
+    // Subject row — "#<card> <player> [insert] <grade> [autoGrade]". The card
+    // number and the overall grade both ride here; the label came off the
+    // subgrade row above.
+    if (subjectLineIndex < 0) {
+      const m = line.match(BGS_SUBJECT_LINE);
+      if (m) {
+        cardNumber = m[1].toUpperCase();
+        let rest = m[2];
+        const trailing = rest.match(BGS_TRAILING_GRADES);
+        if (trailing) {
+          grade = trailing[1];
+          if (trailing[2]) autographGrade = trailing[2];
+          rest = rest.slice(0, trailing.index).trim();
+        }
+        subject = rest;
+        subjectLineIndex = i;
+      }
     }
   }
-  return -1;
+
+  // A lone second trailing number without an "AUTOGRAPH" marker anywhere isn't
+  // an autograph grade — don't invent one.
+  if (!hasAutograph) autographGrade = undefined;
+
+  // Variety — insert/parallel prose between the brand row and the subject row
+  // ("WAVE", "SIGNATURES", "ROOKIE UPPER ECHELON AUTOS"), with logo tokens
+  // stripped. Inserts that OCR merged onto the subject row instead ("SUNDAY
+  // KINGS") stay in subject — a documented BGS gap pending more samples.
+  const varietyStart = (yearLineIndex >= 0 ? yearLineIndex : 0) + 1;
+  const varietyEnd = subjectLineIndex >= 0 ? subjectLineIndex : varietyStart;
+  const varietyParts: string[] = [];
+  for (let i = varietyStart; i < varietyEnd; i++) {
+    const line = lines[i];
+    if (BGS_SUBGRADE.test(line) || isDecorativeNoise(line) || isLikelyBarcodeNoise(line) || FILENAME_LIKE.test(line)) continue;
+    const cleaned = stripStrayGlyphs(line.replace(BGS_LOGO_STRIP, " ").replace(/\s+/g, " ")).trim();
+    if (cleaned) varietyParts.push(cleaned);
+  }
+  const variety = varietyParts.length > 0 ? varietyParts.join(" ") : undefined;
+
+  const fields: NormalizedFields = {
+    certNumber: cert.certNumber,
+    grade,
+    gradeLabel,
+    year: year ?? "",
+    brand,
+    subject,
+    cardNumber,
+    variety,
+    autographGrade,
+  };
+
+  return { fields, confidence: scoreFieldCompleteness(fields) };
 }
 
 function isDecorativeNoise(line: string): boolean {

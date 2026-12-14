@@ -406,6 +406,23 @@ describe("normalizePsaLabel — subject row merged onto brand row, grade label i
   });
 });
 
+describe("normalizePsaLabel — anchor model consumes anchors wherever they merged", () => {
+  // v2: field roles are assigned from prose left after self-identifying anchors
+  // (year / card# / grade label+number / PSA) are stripped in place — so an
+  // anchor OCR merged onto a *neighbouring* row no longer displaces that row's
+  // real content. This layout (grade label AND number both merged onto the
+  // year/brand row, with a clean subject below) had no dedicated branch before.
+  it("recovers brand, subject, and grade when grade label+number merged onto the brand row", () => {
+    const result = normalizePsaLabel(syntheticColumn(["2024 TOPPS NOW GEM MT 10", "SHOHEI OHTANI", "#FMEN", "149004725"]));
+    expect(result.fields.brand).toBe("TOPPS NOW");
+    expect(result.fields.subject).toBe("SHOHEI OHTANI");
+    expect(result.fields.grade).toBe("10");
+    expect(result.fields.gradeLabel).toBe("GEM MT");
+    expect(result.fields.cardNumber).toBe("FMEN");
+    expect(result.fields.certNumber).toBe("149004725");
+  });
+});
+
 describe("groupIntoRows", () => {
   it("keeps single-column observations in their own row, in top-to-bottom order", () => {
     const observations = syntheticColumn(["A", "B", "C"]);

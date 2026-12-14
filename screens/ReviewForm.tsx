@@ -15,7 +15,7 @@ import {
 } from "react-native";
 
 import { aiFieldKeys, fixCardWithAi } from "../adapters/aiFix";
-import { CardRecord, scoreFieldCompleteness } from "../engine";
+import { CardRecord, normalizeAsGrader, scoreFieldCompleteness } from "../engine";
 import { getMissingFields } from "./missingFields";
 import { sharedStyles as styles } from "./sharedStyles";
 
@@ -85,6 +85,11 @@ export function ReviewForm({
     cardNumber: record.cardNumber ?? "",
     variety: record.variety ?? "",
   });
+  // Grading company and BGS autograph grade — kept out of `fields` so the "Fix
+  // with AI" full-replace (which only covers the OCR text fields) never clears
+  // them. The grader drives which normalizer re-runs on override below.
+  const [grader, setGrader] = useState<CardRecord["grader"]>(record.grader);
+  const [autographGrade, setAutographGrade] = useState(record.autographGrade ?? "");
   // Which fields currently hold an AI-suggested (not yet human-retyped)
   // value — seeded from the persisted set, cleared per-field the moment the
   // dealer edits it themselves so the badge never lies about provenance.
@@ -108,6 +113,7 @@ export function ReviewForm({
   function buildRecord(f: typeof fields): CardRecord {
     return {
       ...record,
+      grader,
       certNumber: f.certNumber.trim(),
       grade: f.grade.trim(),
       gradeLabel: f.gradeLabel.trim() || undefined,
@@ -116,7 +122,35 @@ export function ReviewForm({
       subject: f.subject.trim(),
       cardNumber: f.cardNumber.trim() || undefined,
       variety: f.variety.trim() || undefined,
+      autographGrade: autographGrade.trim() || undefined,
     };
+  }
+
+  // Grader override: re-run the chosen grader's normalizer on the stored raw OCR
+  // and repopulate every field from it — the same instant re-read as Fix with
+  // AI, but deterministic and offline. A full replace (not a merge): switching
+  // grader means the whole label was read under the wrong company, so stale
+  // fields from the other parser shouldn't linger. No rawText (e.g. a manually
+  // entered or legacy record) means nothing to re-parse — just switch the tag.
+  function handleGraderChange(next: CardRecord["grader"]) {
+    if (next === grader) return;
+    setGrader(next);
+    const rawText = record.meta.rawText;
+    if (!rawText) return;
+    const { fields: reparsed } = normalizeAsGrader(rawText, next);
+    setFields({
+      certNumber: reparsed.certNumber,
+      grade: reparsed.grade,
+      gradeLabel: reparsed.gradeLabel ?? "",
+      year: reparsed.year,
+      brand: reparsed.brand,
+      subject: reparsed.subject,
+      cardNumber: reparsed.cardNumber ?? "",
+      variety: reparsed.variety ?? "",
+    });
+    setAutographGrade(reparsed.autographGrade ?? "");
+    // These values came fresh from OCR, not AI, so drop the AI-filled markers.
+    setAiFilledKeys(new Set());
   }
 
   async function handleFixWithAi() {
@@ -221,6 +255,24 @@ export function ReviewForm({
           </Text>
         )}
 
+        {/* Grader detected from the label. Flipping it re-parses every field
+            from the stored raw OCR under the other company's normalizer — see
+            handleGraderChange. Also gates the BGS-only Autograph Grade field. */}
+        <View style={graderStyles.row}>
+          <Text style={styles.fieldLabel}>Grader</Text>
+          <View style={graderStyles.segment}>
+            {(["PSA", "BGS"] as const).map((g) => (
+              <TouchableOpacity
+                key={g}
+                style={[graderStyles.segmentButton, grader === g && graderStyles.segmentButtonActive]}
+                onPress={() => handleGraderChange(g)}
+              >
+                <Text style={[graderStyles.segmentText, grader === g && graderStyles.segmentTextActive]}>{g}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
         <Field
           label="Cert Number"
           value={fields.certNumber}
@@ -242,6 +294,11 @@ export function ReviewForm({
           flagged={missingFields.has("Grade Label")}
           aiFilled={aiFilledKeys.has("gradeLabel")}
         />
+        {/* BGS dual-graded autographs only — the signature's own grade, kept
+            separate from the card grade above. Hidden for PSA. */}
+        {grader === "BGS" && (
+          <Field label="Autograph Grade" value={autographGrade} onChangeText={setAutographGrade} />
+        )}
         <Field
           label="Year"
           value={fields.year}
@@ -374,4 +431,14 @@ const pagerStyles = StyleSheet.create({
 // local to ReviewForm's Field.
 const fieldStyles = StyleSheet.create({
   uppercaseInput: { textTransform: "uppercase" },
+});
+
+// Two-option segmented control for the grader (PSA/BGS).
+const graderStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16 },
+  segment: { flexDirection: "row", borderWidth: 1, borderColor: "#ccc", borderRadius: 8, overflow: "hidden" },
+  segmentButton: { paddingVertical: 8, paddingHorizontal: 22, backgroundColor: "#fff" },
+  segmentButtonActive: { backgroundColor: "#3366cc" },
+  segmentText: { fontSize: 15, fontWeight: "600", color: "#3366cc" },
+  segmentTextActive: { color: "#fff" },
 });

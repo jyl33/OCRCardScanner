@@ -3,7 +3,11 @@
 // change to field shapes here as a schema-version bump, not a silent edit,
 // because the cert cache this feeds is meant to be permanent.
 
-export type SchemaVersion = 1;
+// 2 adds "BGS" to `grader` (BGS slab support). The union widening is
+// backward-compatible — every stored v1 record is a PSA record and remains a
+// valid v2 record untouched — so getCert needs no active migration; the bump
+// just marks the record generation for any future one that isn't compatible.
+export type SchemaVersion = 1 | 2;
 
 export type ReadMethod =
   | "cache"
@@ -14,7 +18,8 @@ export type ReadMethod =
 
 export interface CardRecord {
   schemaVersion: SchemaVersion;
-  grader: "PSA";
+  /** Grading company. Detected from the label; drives which normalizer ran. */
+  grader: "PSA" | "BGS";
 
   /** Digits only, normalized. Leading zeros preserved. */
   certNumber: string;
@@ -40,6 +45,12 @@ export interface CardRecord {
   variety?: string;
   /** Grading qualifiers appended to the grade, e.g. ["OC"]. */
   qualifiers?: string[];
+  /**
+   * BGS dual-graded autograph slabs carry a second grade for the signature
+   * (e.g. overall "9.5" with autograph "10"). Kept separate from `grade` so the
+   * card grade isn't conflated with the auto grade. Absent on everything else.
+   */
+  autographGrade?: string;
 
   meta: {
     readMethod: ReadMethod;
